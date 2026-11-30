@@ -9,6 +9,8 @@ class TaxDocumentsArgs(ToolArgs):
 
 async def get_tax_documents(context: ToolContext, args: TaxDocumentsArgs):
     year = args.year
+    # The model does not know today's date and once asked for 2023 when the customer said "this year". A year the
+    # customer never typed is ignored, so every year is returned. Skipped where customer_words is not wired (None).
     if year is not None and context.customer_words is not None and str(year) not in context.customer_words:
         year = None
     return await context.ledger.tax_documents(year)
