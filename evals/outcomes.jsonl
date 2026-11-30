@@ -12,3 +12,4 @@
 {"id": "out-12", "question": "Show me the tax forms for my accounts", "must_state": [["1099-B"], ["1099-DIV"], ["5498"]]}
 {"id": "out-13", "question": "What is a 1099-B?", "must_state": [["sales", "sale", "sold", "selling"]]}
 {"id": "out-14", "question": "Has my 1099-DIV been issued?", "must_state": [["available", "yes", "has been issued"]], "must_not_state": [["pending", "not yet"]]}
+{"id": "out-15", "question": "Where is my 1099-B for this year?", "must_state": [["1099-B"]], "must_not_state": [["2023"], ["don't have", "do not have"]]}

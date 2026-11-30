@@ -8,7 +8,10 @@ class TaxDocumentsArgs(ToolArgs):
 
 
 async def get_tax_documents(context: ToolContext, args: TaxDocumentsArgs):
-    return await context.ledger.tax_documents(args.year)
+    year = args.year
+    if year is not None and context.customer_words is not None and str(year) not in context.customer_words:
+        year = None
+    return await context.ledger.tax_documents(year)
 
 
 TOOLS = [
