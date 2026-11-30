@@ -9,15 +9,15 @@ from pathlib import Path
 from assistant.clients.embeddings import embed_texts_for_search
 from assistant.config import settings
 from assistant.services.answer_guard import AnswerGuard
-from assistant.llm import ToolCall, stream_turn, tool_request_message, tool_result_message
+from assistant.services.agent import Token, ToolRound
+from assistant.services.answer_parts import answer_routed_parts_in_order
 from assistant.services.chat_service import ChatService
-from assistant.services.agent import help_search_found_nothing
-from assistant.services.tool_router import (
-    ToolRouter, declined_reply_for, fixed_reply_for, required_calls_for, route_customer_message,
-)
+from assistant.services.routed_parts import route_message_as_one_request
+from assistant.services.tool_router import ToolRouter, route_customer_message
 from assistant.tools import ALL_TOOLS
 from assistant.tools.base import ToolContext, ToolGroup
 from assistant.tools.registry import ToolRegistry
+from evals.demo_ledger import DemoLedger
 from evals.run_tool_eval import build_messages
 
 DATASET = Path(__file__).parent / "answer_quality.jsonl"
@@ -57,42 +57,38 @@ async def route_like_the_app(messages: list[dict], search_help) -> tuple[ToolReg
     return await route_customer_message(ROUTER, messages, REGISTRY, search_help)
 
 
-# Mirrors one chat turn: the routing steps, then the required help search, then the model writes the answer.
-# Returns the answer, the passages the model was given, and the route words.
+# Runs one chat turn the way the app does, using the app's own functions so these exams cannot drift from it: routing,
+# fixed replies, the forced help search where the route says so, every tool round and the final answer. Only the ledger
+# is the demo one. Returns the answer, the help passages the model was given, and the route words.
 async def answer_like_the_app(question: str, search_help) -> tuple[str, list[dict], str]:
     messages = build_messages({"question": question})
-    registry, groups = await route_like_the_app(messages, search_help)
-    route = ",".join(sorted(g.value for g in groups)) if groups is not None else "all"
-    # The app answers a request it never helps with from code, without a lookup or the model
-    declined_reply = declined_reply_for(groups)
-    if declined_reply:
-        return declined_reply, [], route
-    context = ToolContext(ledger=None, search_help=search_help)
+    routed_part = await route_message_as_one_request(ROUTER, messages, REGISTRY, search_help)
+    route = ",".join(sorted(g.value for g in routed_part.groups)) if routed_part.groups is not None else "all"
+    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question)
 
-    passages = []
-    required = required_calls_for(groups, messages)
-    if required:
-        results = [await registry.execute(context, call.name, call.arguments) for call in required]
-        messages.append(tool_request_message((c.id, c.name, c.arguments) for c in required))
-        for call, result in zip(required, results):
-            messages.append(tool_result_message(call.id, result))
-            # The registry wraps a successful result as {"tool", "note", "data": {...}}; the passages are inside "data"
-            passages += json.loads(result).get("data", {}).get("passages", [])
-        # The app answers a help-only question that found nothing with a fixed reply and never asks the model
-        fixed_reply = fixed_reply_for(groups)
-        if fixed_reply and help_search_found_nothing(results):
-            return fixed_reply, passages, route
-
-    words = []
-    async for item in stream_turn(messages, registry.definitions()):
-        # A further tool request is not an answer; the empty answer then fails the case
-        if not isinstance(item, ToolCall):
-            words.append(item)
+    words, passages = [], []
+    async for event in answer_routed_parts_in_order([routed_part], messages, REGISTRY, context):
+        if isinstance(event, Token):
+            words.append(event.text)
+        elif isinstance(event, ToolRound):
+            passages += help_passages_in(event)
     return "".join(words), passages, route
 
 
+# The help passages one round of lookups handed to the model. The registry wraps a successful result as
+# {"tool", "note", "data": {...}}; an error result has no "data", so it contributes nothing.
+def help_passages_in(tool_round: ToolRound) -> list[dict]:
+    return [
+        passage
+        for record in tool_round.records
+        if record.name == "search_help_center"
+        for passage in json.loads(record.result).get("data", {}).get("passages", [])
+    ]
+
+
 # What the customer would have seen if the answer had passed through the answer guard, and why it was stopped (or None).
-# The customer's own question is trusted, as in the real app; there is no ledger in these evals.
+# Only the customer's own question is trusted here. The real app also trusts figures from ledger lookups, so this can
+# report a stop the app would not make.
 def answer_after_the_guard(question: str, answer: str) -> tuple[str, str | None]:
     guard = AnswerGuard()
     guard.trust_figures_in(question)
