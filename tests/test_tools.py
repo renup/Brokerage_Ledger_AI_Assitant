@@ -163,6 +163,21 @@ def test_tax_documents_year_is_optional_and_checked():
     assert len(ledger.calls) == 1
 
 
+# The model does not know today's date, so a year the customer never typed is dropped and every year is returned
+def test_a_tax_year_the_customer_never_typed_is_ignored():
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words="Where is my 1099-B for this year?")
+    asyncio.run(registry.execute(context, "get_tax_documents", '{"year": 2023}'))
+    assert ledger.calls == [("tax_documents", None)]
+
+
+def test_a_tax_year_the_customer_typed_is_passed_on():
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words="Is my 2026 1099 ready?")
+    asyncio.run(registry.execute(context, "get_tax_documents", '{"year": 2026}'))
+    assert ledger.calls == [("tax_documents", 2026)]
+
+
 # The menus the router can offer: small, and every tool is reachable through at least one group
 def test_every_tool_belongs_to_a_group_and_every_group_has_a_small_menu():
     assert all(tool.groups for tool in ALL_TOOLS)

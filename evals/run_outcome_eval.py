@@ -36,7 +36,7 @@ async def answer_end_to_end(question: str, search_help) -> tuple[str, list[str]]
     # One request, routed with all the code rules (decline, tax advice, help articles)
     routed_parts = [await route_message_as_one_request(ROUTER, messages, REGISTRY, search_help)]
     # What the tools may use: the demo ledger and the real help search
-    context = ToolContext(DemoLedger(), search_help=search_help)
+    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question)
     words, tools_used = [], []
     async for event in answer_routed_parts_in_order(routed_parts, messages, REGISTRY, context):
         if isinstance(event, Token):
