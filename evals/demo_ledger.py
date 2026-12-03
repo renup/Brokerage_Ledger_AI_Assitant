@@ -1,3 +1,10 @@
+from datetime import date
+
+# The date every exam pretends it is, so "this year" means the same year on any day the exam is run. Matched to the demo
+# ledger below, where the 2026 forms are still pending.
+DEMO_TODAY = date(2026, 12, 2)
+
+
 # A stand-in for ledger-core with believable data, so the model has something real to answer from.
 # Only the lookups needed to trace common questions are filled in; the rest return nothing.
 class DemoLedger:
@@ -55,9 +62,12 @@ class DemoLedger:
             ("roth_ira", "2222", "5498", 2025, "available", "2026-05-31"),
             ("individual", "1111", "1099-B", 2026, "pending", "2027-02-15"),
         ]
+        # Same rule as the real seed (ledger_core/seed.py): a form that is still pending has no download path yet.
+        # Without it the model has nothing to quote and makes up where the customer can download a form.
         return [
             {"account_type": kind, "number_last4": last4, "form": form, "tax_year": tax_year,
-             "status": status, "available_on": available_on}
+             "status": status, "available_on": available_on,
+             "download_path": f"/documents/{tax_year}/{last4}-{form}.pdf" if status != "pending" else None}
             for kind, last4, form, tax_year, status, available_on in rows
             if year is None or year == tax_year
         ]

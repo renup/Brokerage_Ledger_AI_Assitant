@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -40,6 +41,7 @@ HelpSearcher = Callable[[str], Awaitable[list[dict]]]
 #   hand_off: records a hand-off to a human. None where it makes no sense (e.g. in evals).
 #   search_help: finds help-center passages for a question. None where it makes no sense (e.g. in evals).
 #   customer_words: what the customer has written so far, for tools that must not accept a value the model invented.
+#   today: today's date, for tools that turn "this year" into a number (the model is not told the date: see tax_documents.py).
 @dataclass(frozen=True)
 class ToolContext:
     ledger: LedgerClient
@@ -50,6 +52,9 @@ class ToolContext:
     # the customer must supply (a new legal name) check it appears here, so the model cannot make one up.
     # None where it makes no sense (e.g. in evals): the check is then skipped.
     customer_words: str | None = None
+    # The app uses the server's date (the customer's time zone is not used yet: see the deploy checklist). Exams and tests
+    # pass a fixed date so their results do not change from day to day.
+    today: date = field(default_factory=date.today)
 
 
 # The kinds of help a customer message can need. The router picks the groups a message needs, and the
