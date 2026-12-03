@@ -17,7 +17,7 @@ from assistant.services.tool_router import ToolRouter, route_customer_message
 from assistant.tools import ALL_TOOLS
 from assistant.tools.base import ToolContext, ToolGroup
 from assistant.tools.registry import ToolRegistry
-from evals.demo_ledger import DemoLedger
+from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
 
 DATASET = Path(__file__).parent / "answer_quality.jsonl"
@@ -64,7 +64,7 @@ async def answer_like_the_app(question: str, search_help) -> tuple[str, list[dic
     messages = build_messages({"question": question})
     routed_part = await route_message_as_one_request(ROUTER, messages, REGISTRY, search_help)
     route = ",".join(sorted(g.value for g in routed_part.groups)) if routed_part.groups is not None else "all"
-    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question)
+    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question, today=DEMO_TODAY)
 
     words, passages = [], []
     async for event in answer_routed_parts_in_order([routed_part], messages, REGISTRY, context):

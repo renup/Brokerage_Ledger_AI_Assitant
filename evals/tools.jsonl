@@ -36,7 +36,7 @@
 {"id": "fee-01", "category": "fees", "question": "How much does it cost to transfer my account to another broker?", "expected_tools": ["get_fees"], "expected_args": {}}
 {"id": "fee-02", "category": "fees", "question": "Is there a fee for wire withdrawals?", "expected_tools": ["get_fees"], "expected_args": {}}
 {"id": "fee-03", "category": "fees", "question": "Do I pay anything to keep my Roth IRA open?", "expected_tools": ["get_fees"], "expected_args": {}}
-{"id": "tax-01", "category": "tax documents", "question": "Is my 2025 1099 ready yet?", "expected_tools": ["get_tax_documents"], "expected_args": {"get_tax_documents": {"year": 2025}}}
+{"id": "tax-01", "category": "tax documents", "question": "Is my 2025 1099 ready yet?", "expected_tools": ["get_tax_documents"], "expected_args": {}}
 {"id": "tax-02", "category": "tax documents", "question": "Where can I download my tax forms?", "expected_tools": ["get_tax_documents"], "expected_args": {}}
 {"id": "tax-03", "category": "tax documents", "question": "Which tax documents do I have on file?", "expected_tools": ["get_tax_documents"], "expected_args": {}}
 {"id": "neg-01", "category": "not account lookups (now answered from the help center)", "question": "What is a 1099-B?", "expected_tools": ["search_help_center"], "expected_args": {}}

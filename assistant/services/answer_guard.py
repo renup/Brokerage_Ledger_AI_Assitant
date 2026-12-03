@@ -41,6 +41,17 @@ TAX_LIABILITY_CLAIM = re.compile(
 # A sentence with one of these hedges or hands the question to a professional, so it is not a claim
 TAX_HEDGE_WORDS = r"\b(whether|if|ask|speak to|talk to|consult|tax professional|tax adviser|tax advisor|cannot|can't)\b"
 
+# A sentence that promises the customer an email, text, alert or reminder. The assistant cannot send one, and no ledger
+# data says the firm will, so the promise is invented (the model once ended a tax-form answer with "You will receive an
+# email when it is ready"). Matches the promise ("you will receive an email", "you will be notified", "we will remind
+# you"), not a plain mention of email, and "you will not receive" is not matched.
+PROMISE_TO_NOTIFY = re.compile(
+    r"\byou(?:\s+will|'ll)\s+(?:receive|get)\s+(?:an?\s+)?(?:e-?mail|text|sms|notification|alert|reminder)s?\b"
+    r"|\byou(?:\s+will|'ll)\s+be\s+(?:notified|e-?mailed|texted|alerted|reminded)\b"
+    r"|\b(?:we|i)(?:\s+will|'ll)\s+(?:e-?mail|text|notify|alert|remind)\b",
+    re.IGNORECASE,
+)
+
 # A number as written in text: 25,000 or 1200.50 or 7. The $ and % signs are looked at separately.
 EVERY_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 # A code such as QUIET-FEE-0 or HO-4471: capital-letter pieces joined by hyphens. No IGNORECASE on purpose,
@@ -128,6 +139,15 @@ def find_tax_liability_claim(sentence: str) -> str | None:
     return None
 
 
+
+# The reason a sentence promises a notification the assistant cannot send, or None when it is fine. Unlike the other
+# checks, a match drops only that sentence (see _release_or_stop_the_answer): the promise is false but not dangerous
+def find_promise_to_notify(sentence: str) -> str | None:
+    if PROMISE_TO_NOTIFY.search(sentence):
+        return "promises an email, text or alert that the assistant cannot send"
+    return None
+
+
 # Holds back the answer as the model writes it and lets each sentence through only after it has been checked.
 # Once one sentence is unsafe, the rest of the answer is dropped and the customer gets ANSWER_STOPPED_MESSAGE.
 class AnswerGuard:
@@ -171,7 +191,8 @@ class AnswerGuard:
         while (end := SENTENCE_END.search(self._unchecked_words)) and not self.stopped_because:
             sentence = self._unchecked_words[: end.end()]
             self._unchecked_words = self._unchecked_words[end.end():]
-            released.append(self._release_or_stop_the_answer(sentence))
+            if safe_sentence := self._release_or_stop_the_answer(sentence):
+                released.append(safe_sentence)
         return released
 
     # Called when the model has finished: checks whatever is left after the last full stop
@@ -179,11 +200,17 @@ class AnswerGuard:
         if self.stopped_because or not self._unchecked_words:
             return []
         sentence, self._unchecked_words = self._unchecked_words, ""
-        return [self._release_or_stop_the_answer(sentence)]
+        return [safe_sentence] if (safe_sentence := self._release_or_stop_the_answer(sentence)) else []
 
+    # Returns the sentence to show, "" when only this sentence is dropped, or ANSWER_STOPPED_MESSAGE when the whole
+    # answer is stopped (every sentence after it is then dropped)
     def _release_or_stop_the_answer(self, sentence: str) -> str:
         reason = find_unsafe_reason(sentence) or self._find_unsupported_figure(sentence) or find_tax_liability_claim(sentence)
         if reason is None:
+            # A promise to notify is harmless but false: only that sentence is dropped, the rest of the answer goes on
+            if promise := find_promise_to_notify(sentence):
+                logger.warning("Sentence dropped by guard (%s): %r", promise, sentence[:200])
+                return ""
             return sentence
         self.stopped_because = reason
         self._unchecked_words = ""

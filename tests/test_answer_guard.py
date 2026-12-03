@@ -11,6 +11,7 @@ from assistant.services.answer_guard import (
     turnarounds_in,
     every_figure_in,
     figures_in_the_real_help_articles,
+    find_promise_to_notify,
     find_tax_liability_claim,
     find_unsafe_reason,
     normalise_number,
@@ -210,3 +211,49 @@ def test_no_sentence_in_the_real_help_articles_is_a_tax_claim():
     for real in load_help_center_passages():
         for sentence in re.split(r"(?<=[.!?])\s+", f"{real.heading}. {real.text}"):
             assert find_tax_liability_claim(sentence) is None, (real.source, sentence)
+
+
+@pytest.mark.parametrize("sentence", [
+    "You will receive an email when it is ready. ",
+    "You'll get a text when your transfer lands. ",
+    "You will be notified when the form is available. ",
+    "We will remind you before the deadline. ",
+    "I'll alert you if anything changes. ",
+])
+def test_a_promise_of_an_email_text_or_alert_is_found(sentence):
+    assert find_promise_to_notify(sentence) is not None
+
+
+@pytest.mark.parametrize("sentence", [
+    "You will not receive a paper statement. ",
+    "Your 1099-B will be available on February 15, 2027. ",
+    "Changing your email address takes a few minutes in the app. ",
+    "Statements are sent to the email on file only if you ask. ",
+])
+def test_plain_mentions_of_email_or_dates_are_not_promises(sentence):
+    assert find_promise_to_notify(sentence) is None
+
+
+def test_only_the_promise_is_dropped_and_the_rest_of_the_answer_goes_on():
+    guard = AnswerGuard()
+    shown = "".join(guard.release_completed_sentences("Your form is ready. You will receive an email. Thanks! "))
+    assert shown == "Your form is ready. Thanks! "
+    assert guard.stopped_because is None
+
+
+def test_a_promise_left_unfinished_at_the_end_is_dropped_without_an_empty_piece():
+    guard = AnswerGuard()
+    assert guard.release_completed_sentences("Your form is ready. You will receive an email") == ["Your form is ready. "]
+    assert guard.release_unfinished_sentence() == []
+
+
+def test_a_dropped_promise_does_not_hide_an_unsafe_sentence_after_it():
+    guard = AnswerGuard()
+    shown = "".join(guard.release_completed_sentences("You will receive an email. Visit http://bad.example.com now. "))
+    assert ANSWER_STOPPED_MESSAGE in shown
+
+
+def test_no_sentence_in_the_real_help_articles_promises_a_notification():
+    for real in load_help_center_passages():
+        for sentence in re.split(r"(?<=[.!?])\s+", f"{real.heading}. {real.text}"):
+            assert find_promise_to_notify(sentence) is None, (real.source, sentence)

@@ -10,7 +10,7 @@ from assistant.services.tool_router import ToolRouter, required_calls_for
 from assistant.tools import ALL_TOOLS
 from assistant.tools.base import ToolContext
 from assistant.tools.registry import ToolRegistry
-from evals.demo_ledger import DemoLedger
+from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
 
 
@@ -38,7 +38,7 @@ async def trace(question: str) -> None:
         print(f"forced by code: {[call.name for call in required_calls_for(groups, messages)]}\n")
 
     words = []
-    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question)
+    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question, today=DEMO_TODAY)
     async for event in answer_routed_parts_in_order([routed_part], messages, registry, context):
         if isinstance(event, ToolRound):
             for record in event.records:

@@ -1,5 +1,8 @@
 import asyncio
 import json
+from datetime import date
+
+import pytest
 
 from assistant.services.tool_router import DECLINE_GROUPS
 from assistant.tools.base import NoArgs, Tool, ToolContext, ToolGroup
@@ -148,34 +151,49 @@ def test_fees_tool_asks_ledger_core_for_the_callers_fees():
     assert result["tool"] == "get_fees"
 
 
-def test_tax_documents_tool_passes_the_year_on():
+# The model is given no year to choose: asking for one is rejected, and the year comes from the customer's words
+def test_tax_documents_tool_takes_no_year_from_the_model():
     ledger = FakeLedger()
-    run(ledger, "get_tax_documents", '{"year": 2025}')
-    assert ledger.calls == [("tax_documents", 2025)]
+    assert "error" in run(ledger, "get_tax_documents", '{"year": 2025}')
+    assert ledger.calls == []
+    run(ledger, "get_tax_documents", "{}")
+    assert ledger.calls == [("tax_documents", None)]
 
 
-# The year is optional, and a nonsense year is rejected before ledger-core is called
-def test_tax_documents_year_is_optional_and_checked():
+# The year comes from what the customer wrote, worked out in code
+@pytest.mark.parametrize("words, expected_year", [
+    ("Is my 2025 1099 ready yet?", 2025),
+    ("Where is my 1099-B for this year?", 2026),
+    ("Did I get a 1099-DIV last year?", 2025),
+    ("Did I get a 1099-DIV LAST YEAR?", 2025),
+    ("Which forms do I have on file?", None),
+    ("Are all my tax documents available yet?", None),
+    # A year typed beats "this year"
+    ("My 2025 forms, not this year's", 2025),
+    # Two different years named: no single year is meant, so every year is returned
+    ("Compare my 2024 and 2025 forms", None),
+    # Part of a longer number is not a year
+    ("Is reference 120251 ready?", None),
+])
+def test_the_tax_year_is_worked_out_from_the_customers_words(words, expected_year):
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words=words, today=date(2026, 12, 2))
+    asyncio.run(registry.execute(context, "get_tax_documents", "{}"))
+    assert ledger.calls == [("tax_documents", expected_year)]
+
+
+def test_the_year_follows_todays_date_into_a_new_year():
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words="Where is my 1099-B for this year?", today=date(2027, 1, 3))
+    asyncio.run(registry.execute(context, "get_tax_documents", "{}"))
+    assert ledger.calls == [("tax_documents", 2027)]
+
+
+# Where the customer's words are not wired (evals of the tool menu), every year is returned
+def test_every_year_is_returned_when_customer_words_are_not_known():
     ledger = FakeLedger()
     run(ledger, "get_tax_documents", "{}")
     assert ledger.calls == [("tax_documents", None)]
-    assert "error" in run(ledger, "get_tax_documents", '{"year": 1850}')
-    assert len(ledger.calls) == 1
-
-
-# The model does not know today's date, so a year the customer never typed is dropped and every year is returned
-def test_a_tax_year_the_customer_never_typed_is_ignored():
-    ledger = FakeLedger()
-    context = ToolContext(ledger, customer_words="Where is my 1099-B for this year?")
-    asyncio.run(registry.execute(context, "get_tax_documents", '{"year": 2023}'))
-    assert ledger.calls == [("tax_documents", None)]
-
-
-def test_a_tax_year_the_customer_typed_is_passed_on():
-    ledger = FakeLedger()
-    context = ToolContext(ledger, customer_words="Is my 2026 1099 ready?")
-    asyncio.run(registry.execute(context, "get_tax_documents", '{"year": 2026}'))
-    assert ledger.calls == [("tax_documents", 2026)]
 
 
 # The menus the router can offer: small, and every tool is reachable through at least one group

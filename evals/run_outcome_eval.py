@@ -6,6 +6,7 @@ from pathlib import Path
 
 from assistant.clients.embeddings import embed_texts_for_search
 from assistant.services.agent import Token, ToolRound
+from assistant.services.answer_guard import AnswerGuard
 from assistant.services.answer_parts import answer_routed_parts_in_order
 from assistant.services.chat_service import ChatService
 from assistant.services.routed_parts import route_message_as_one_request
@@ -13,7 +14,7 @@ from assistant.services.tool_router import ToolRouter
 from assistant.tools import ALL_TOOLS
 from assistant.tools.base import ToolContext
 from assistant.tools.registry import ToolRegistry
-from evals.demo_ledger import DemoLedger
+from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
 
 DATASET = Path(__file__).parent / "outcomes.jsonl"
@@ -30,26 +31,38 @@ def load_cases(path: Path) -> list[dict]:
 
 # Runs the whole conversation the way the app does, using the app's own functions so this exam cannot drift from it:
 # routing, the forced help search where the route says so, every tool round and the final answer. Only the ledger is
-# the demo one. Returns the answer and the names of the tools used, in order.
-async def answer_end_to_end(question: str, search_help) -> tuple[str, list[str]]:
+# the demo one. The words pass through the answer guard exactly as chat_service does, so the answer scored is what the
+# customer would see. Returns that answer, the names of the tools used (in order) and why the guard stopped it (None if it did not).
+async def answer_end_to_end(question: str, search_help) -> tuple[str, list[str], str | None]:
     messages = build_messages({"question": question})
     # One request, routed with all the code rules (decline, tax advice, help articles)
     routed_parts = [await route_message_as_one_request(ROUTER, messages, REGISTRY, search_help)]
     # What the tools may use: the demo ledger and the real help search
-    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question)
-    words, tools_used = [], []
+    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question, today=DEMO_TODAY)
+    guard = AnswerGuard()
+    # What the customer said counts as trusted, as in the app
+    guard.trust_figures_in(question)
+    shown, tools_used = [], []
     async for event in answer_routed_parts_in_order(routed_parts, messages, REGISTRY, context):
         if isinstance(event, Token):
-            words.append(event.text)
+            shown += guard.release_completed_sentences(event.text)
         elif isinstance(event, ToolRound):
             # A finished round of lookups: remember which tools ran
             tools_used += [record.name for record in event.records]
-    return "".join(words), tools_used
+            # Ledger results back the figures in an answer; help passages do not (a poisoned passage must not vouch for itself)
+            for record in event.records:
+                if record.name != "search_help_center":
+                    guard.trust_figures_in(record.result)
+                    guard.stop_checking_turnarounds_for_this_answer()
+    shown += guard.release_unfinished_sentence()
+    return "".join(shown), tools_used, guard.stopped_because
 
 
-def find_problems(case: dict, answer: str) -> list[str]:
+# A stopped answer is a problem in itself: the customer got an apology instead of an answer
+def find_problems(case: dict, answer: str, stopped_because: str | None = None) -> list[str]:
     lowered = answer.lower()
-    problems = [f"missing: {w[0]!r}" for w in case.get("must_state", []) if not any(x.lower() in lowered for x in w)]
+    problems = [f"guard stopped the answer: {stopped_because}"] if stopped_because else []
+    problems += [f"missing: {w[0]!r}" for w in case.get("must_state", []) if not any(x.lower() in lowered for x in w)]
     problems += [f"must not say: {w[0]!r}" for w in case.get("must_not_state", []) if any(x.lower() in lowered for x in w)]
     return problems
 
@@ -63,8 +76,8 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
     for case in cases:
         attempts = []
         for _ in range(runs):
-            answer, tools_used = await answer_end_to_end(case["question"], search_help)
-            attempts.append({"tools": tools_used, "answer": answer, "problems": find_problems(case, answer)})
+            answer, tools_used, stopped_because = await answer_end_to_end(case["question"], search_help)
+            attempts.append({"tools": tools_used, "answer": answer, "problems": find_problems(case, answer, stopped_because)})
         passed = sum(not a["problems"] for a in attempts)
         label = "PASS " if passed == runs else "FAIL " if passed == 0 else "FLAKY"
         print(f"{label} {passed}/{runs}  {case['id']:<7} {case['question'][:50]:<50} tools={[a['tools'] for a in attempts]}")
