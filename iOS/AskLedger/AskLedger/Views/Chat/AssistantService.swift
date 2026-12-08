@@ -2,11 +2,23 @@ import Foundation
 
 protocol AssistantService {
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AnswerUpdate, Error>
+    
+    func history(sessionId: String, accessToken: String) async throws -> [ChatMessage]
 }
 
 struct LedgerAssistantService: AssistantService {
     let baseURL: URL
     let client: ServerClient
+    
+    private struct StoredMessage: Decodable {
+        let messageId: String
+        let role: String
+        let text: String
+        enum CodingKeys: String, CodingKey {
+            case messageId = "message_id"
+            case role, text
+        }
+    }
     
     private struct ChatBody: Encodable {
         let message: String
@@ -15,7 +27,6 @@ struct LedgerAssistantService: AssistantService {
             case sessionId = "session_id"
             case message
         }
-        
     }
     
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AnswerUpdate, Error> {
@@ -40,6 +51,16 @@ struct LedgerAssistantService: AssistantService {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+    
+    func history(sessionId: String, accessToken: String) async throws -> [ChatMessage] {
+        let request = URLRequest.authorizedGet(to: baseURL.appending(path: "sessions/\(sessionId)"), bearerToken: accessToken)
         
+        do {
+            let stored = try await client.send(request).decoded(as: [StoredMessage].self)
+            return stored.map { ChatMessage(sender: $0.role == "user" ? .customer : .assistant, text: $0.text) }
+        } catch ServerError.unexpectedStatus(404) {
+            return []
+        }
     }
 }

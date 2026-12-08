@@ -11,12 +11,16 @@ final class ChatViewModel {
     
     private let assistant: AssistantService
     private let accessToken: String
-    private let sessionId = UUID().uuidString
+    private let sessionStore: SessionStore
+    private let sessionId: String
     private let onLoginExpired: () -> Void
     
-    init(assistant: AssistantService, accessToken: String, onLoginExpired: @escaping () -> Void) {
+    init(assistant: AssistantService, accessToken: String, sessionStore: SessionStore, onLoginExpired: @escaping () -> Void) {
         self.assistant = assistant
         self.accessToken = accessToken
+        self.sessionStore = sessionStore
+        self.sessionId = sessionStore.savedSessionId() ?? UUID().uuidString
+        sessionStore.save(sessionId: sessionId)
         self.onLoginExpired = onLoginExpired
     }
     
@@ -65,7 +69,19 @@ final class ChatViewModel {
         } catch {
             state = .failed(message: "Something went wrong. Please try again.")
         }
-        
+    }
+    
+    func loadHistory() async {
+        state = .inProgress
+        do {
+            messages = try await assistant.history(sessionId: sessionId, accessToken: accessToken)
+            state = .idle
+        } catch ServerError.unauthorized {
+            state = .idle
+            onLoginExpired()
+        } catch {
+            state = .failed(message: "Could not load your earlier messages.")
+        }
     }
     
     

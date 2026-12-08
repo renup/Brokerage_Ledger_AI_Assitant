@@ -14,6 +14,9 @@ struct ChatView: View {
                 Task { await viewModel.sendDraft() }
             }
         }
+        .task {
+            await viewModel.loadHistory()
+        }
     }
 }
 
@@ -113,6 +116,18 @@ private struct PreviewAssistantService: AssistantService {
             continuation.finish()
         }
     }
+    
+    // The preview screen opens with an earlier exchange, as it would after a relaunch
+    func history(sessionId: String, accessToken: String) async throws -> [ChatMessage] {
+        Array(previewConversation.prefix(2))
+    }
+}
+
+// Remembers nothing between runs, so previews never touch the phone's real saved data
+private struct PreviewSessionStore: SessionStore {
+    func savedSessionId() -> String? { nil }
+    func save(sessionId: String) {}
+    func clear() {}
 }
 
 private let previewConversation: [ChatMessage] = [
@@ -123,7 +138,7 @@ private let previewConversation: [ChatMessage] = [
 ]
 
 #Preview("Chat screen") {
-    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), accessToken: "preview", onLoginExpired: {}))
+    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), accessToken: "preview", sessionStore: PreviewSessionStore(), onLoginExpired: {}))
 }
 
 #Preview("Message list") {

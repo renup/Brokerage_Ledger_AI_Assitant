@@ -4,6 +4,8 @@ import Testing
 private struct FakeAssistantService: AssistantService {
     let updates: [AnswerUpdate]
     var errorAtTheEnd: Error? = nil
+    var historyBySessionId:[String: [ChatMessage]] = [:]
+    var historyError: Error? = nil
     
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AskLedger.AnswerUpdate, any Error> {
         AsyncThrowingStream { continuation in
@@ -12,6 +14,29 @@ private struct FakeAssistantService: AssistantService {
             }
             continuation.finish(throwing: errorAtTheEnd)
         }
+    }
+    
+    func history(sessionId: String, accessToken: String) async throws -> [ChatMessage] {
+        if let historyError { throw historyError }
+        return historyBySessionId[sessionId] ?? []
+    }
+}
+
+private final class FakeSessionStore: SessionStore {
+    var sessionId: String?
+    var clearCount = 0
+    
+    init(sessionId: String? = nil, clearCount: Int = 0) {
+        self.sessionId = sessionId
+        self.clearCount = clearCount
+    }
+    
+    func savedSessionId() -> String? { sessionId }
+    func save(sessionId: String) { self.sessionId = sessionId }
+    
+    func clear() {
+        sessionId = nil
+        clearCount += 1
     }
 }
 
@@ -25,13 +50,41 @@ struct ChatViewModelTests {
     private func makeViewModel(
         updates: [AnswerUpdate] = [],
         errorAtTheEnd: Error? = nil,
+        historyBySessionId: [String: [ChatMessage]] = [:],
+        historyError: Error? = nil,
+        sessionStore: SessionStore = FakeSessionStore(),
         loginExpired: LoginExpiredCounter = LoginExpiredCounter()
     ) -> ChatViewModel {
         ChatViewModel(
-            assistant: FakeAssistantService(updates: updates, errorAtTheEnd: errorAtTheEnd),
+            assistant: FakeAssistantService(updates: updates, errorAtTheEnd: errorAtTheEnd,
+                                            historyBySessionId: historyBySessionId, historyError: historyError),
             accessToken: "token",
+            sessionStore: sessionStore,
             onLoginExpired: { loginExpired.count += 1 }
         )
+    }
+    
+    @Test func firstLaunchSavesANewSessionID() async {
+        let store = FakeSessionStore()
+        _ = makeViewModel(sessionStore: store)
+        #expect(store.sessionId != nil)
+    }
+    
+    @Test func firstLaunchLoadsPreviousSessionHistoryIfAvailable() async {
+        let earlier = [ChatMessage(sender: .customer, text: "hi"), ChatMessage(sender: .assistant, text: "Hello!")]
+        let store = FakeSessionStore(sessionId: "the-id", clearCount: 0)
+        let viewModel = makeViewModel(historyBySessionId: ["the-id": earlier], sessionStore: store)
+        await viewModel.loadHistory()
+        #expect(viewModel.messages.map(\.text) == ["hi", "Hello!"])
+        #expect(viewModel.state == .idle)
+    }
+    
+    @Test func historyFailureShowsAMessage() async {
+        let viewModel = makeViewModel(historyError: ServerError.notReachable)
+        await viewModel.loadHistory()
+        #expect(viewModel.state == .failed(message: "Could not load your earlier messages."))
+        #expect(viewModel.messages.isEmpty)
+        
     }
 
     @Test func wordsAreJoinedIntoOneCompleteAnswer() async {
@@ -101,10 +154,20 @@ struct ChatViewModelTests {
         #expect(viewModel.state == .failed(message: "Could not reach the assistant. Is it running on port 8001?"))
     }
     
-    @Test func expiredLoginCallsOnLoginExpiredAndShowsNoError() async {
+    @Test func historyWithAnExpiredLoginCallsOnLoginExpired() async {
         let loginExpired = LoginExpiredCounter()
-        let viewModel = makeViewModel(updates: [.words("Hi")], loginExpired: loginExpired)
+        let viewModel = makeViewModel(historyError: ServerError.unauthorized, loginExpired: loginExpired)
+        await viewModel.loadHistory()
+        #expect(loginExpired.count == 1)
+        #expect(viewModel.state == .idle)
+    }
+
+    @Test func expiredLoginWhileSendingCallsOnLoginExpiredAndShowsNoError() async {
+        let loginExpired = LoginExpiredCounter()
+        let viewModel = makeViewModel(errorAtTheEnd: ServerError.unauthorized, loginExpired: loginExpired)
+        viewModel.draft = "hello"
         await viewModel.sendDraft()
-        #expect(loginExpired.count == 0)
+        #expect(loginExpired.count == 1)
+        #expect(viewModel.state == .idle)
     }
 }
