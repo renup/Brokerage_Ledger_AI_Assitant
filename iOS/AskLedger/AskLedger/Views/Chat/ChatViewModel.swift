@@ -29,7 +29,15 @@ final class ChatViewModel {
         
         let answerPosition = messages.count - 1
         state = .inProgress
-        defer { messages[answerPosition].stage = .complete }
+        // When the reply ends with no words (server unreachable, or a failure before any text), drop the empty
+        // bubble so only the error line shows. Safe by position: only one answer streams at a time (state guard above).
+        defer {
+            if messages[answerPosition].text.isEmpty {
+                messages.remove(at: answerPosition)
+            } else {
+                messages[answerPosition].stage = .complete
+            }
+        }
         
         do {
             let updates = assistant.streamAnswer(for: question, sessionId: sessionId, accessToken: accessToken)
