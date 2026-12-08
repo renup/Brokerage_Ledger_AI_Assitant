@@ -55,8 +55,9 @@ final class ChatViewModel {
                     return
                 }
             }
-            state = .idle
+            state = .succeeded
         } catch ServerError.unauthorized {
+            // Not a result to show: the screen is sent back to login
             state = .idle
             onLoginExpired()
         } catch ServerError.notReachable {
