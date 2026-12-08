@@ -43,7 +43,7 @@ private struct LoginButton: View {
     var body: some View {
         Button(action: action) {
             switch state {
-            case .failed, .idle:
+            case .failed, .idle, .succeeded:
                 Text("Log in")
                     .frame(maxWidth: .infinity)
             case .inProgress:
@@ -63,7 +63,7 @@ private struct LoginStatus: View {
         switch state {
         case .failed(let message):
             ErrorMessageText(message: message)
-        case .idle:
+        case .idle, .succeeded:
             EmptyView()
         case .inProgress:
             Text("Logging in...")

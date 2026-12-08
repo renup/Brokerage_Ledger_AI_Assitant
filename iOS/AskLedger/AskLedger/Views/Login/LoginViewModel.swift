@@ -24,7 +24,7 @@ final class LoginViewModel {
         state = .inProgress
         do {
             let token = try await loginService.logIn(email: email, password: password)
-            state = .idle
+            state = .succeeded
             onLoggedIn(token)
         } catch ServerError.unauthorized {
             state = .failed(message: "Wrong email or password")

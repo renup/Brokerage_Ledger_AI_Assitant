@@ -78,7 +78,7 @@ private struct ChatStatus: View {
     
     var body: some View {
         switch state {
-        case .idle, .inProgress:
+        case .idle, .inProgress, .succeeded:
             EmptyView()
         case .failed(let message):
             ErrorMessageText(message: message)
