@@ -11,4 +11,12 @@ extension URLRequest {
         request.httpBody = try JSONEncoder().encode(body)
         return request
     }
+    
+    // A GET request for a logged-in customer: no body, just the bearer token in the Authorization header
+    static func authorizedGet(to url: URL, bearerToken: String) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
 }

@@ -8,24 +8,31 @@ struct ChatView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            MessagesList(messages: viewModel.messages)
+            MessagesList(messages: viewModel.messages) { message, rating in
+                Task { await viewModel.rate(message, as: rating)}
+            }
             ChatStatus(state: viewModel.state)
             MessageInputBar(draft: $viewModel.draft, isBusy: viewModel.state.isInProgress) {
                 Task { await viewModel.sendDraft() }
             }
+        }
+        // Runs once when the screen appears: shows the earlier messages
+        .task {
+            await viewModel.loadHistory()
         }
     }
 }
 
 private struct MessagesList: View {
     let messages: [ChatMessage]
+    let onRate: (ChatMessage, AnswerRating) -> Void
     
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(messages) { message in
-                        MessageBubble(message: message).id(message.id)
+                        MessageBubble(message: message) { onRate(message, $0) }.id(message.id)
                     }
                 }
                 .padding()
@@ -41,6 +48,7 @@ private struct MessagesList: View {
 
 private struct MessageBubble: View {
     let message: ChatMessage
+    let onRate: (AnswerRating) -> Void
     
     private var isFromCustomer: Bool {
         message.sender == .customer
@@ -65,11 +73,35 @@ private struct MessageBubble: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // Only a saved, finished assistant answer can be rated
+            if !isFromCustomer, message.serverId != nil, message.stage == .complete {
+                RatingButtons(rating: message.rating, onRate: onRate)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: isFromCustomer ? .trailing : .leading)
         .background(isFromCustomer ? Color.blue.opacity(0.15) : Color.gray.opacity(0.15))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+// The thumbs under an answer. The chosen thumb is drawn filled; the screen holds no state of its own.
+private struct RatingButtons: View {
+    let rating: AnswerRating?
+    let onRate: (AnswerRating) -> Void
+    
+    var body: some View {
+        HStack(spacing: 16) {
+            Button { onRate(.up) } label: {
+                Image(systemName: rating == .up ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            Button { onRate(.down) } label: {
+                Image(systemName: rating == .down ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -104,6 +136,11 @@ private struct MessageInputBar: View {
 }
 
 #if DEBUG
+// Accepts every rating without calling a server, so the thumbs can be tried in a preview
+private struct PreviewFeedbackService: FeedbackService {
+    func rate(messageId: String, as rating: AnswerRating, sessionId: String, accessToken: String) async throws {}
+}
+
 private struct PreviewAssistantService: AssistantService {
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AnswerUpdate, Error> {
         AsyncThrowingStream { continuation in
@@ -113,33 +150,45 @@ private struct PreviewAssistantService: AssistantService {
             continuation.finish()
         }
     }
+    
+    // The preview screen opens with an earlier exchange, as it would after a relaunch
+    func history(sessionId: String, accessToken: String) async throws -> [ChatMessage] {
+        Array(previewConversation.prefix(2))
+    }
+}
+
+// Remembers nothing between runs, so previews never touch the phone's real saved data
+private struct PreviewSessionStore: SessionStore {
+    func savedSessionId() -> String? { nil }
+    func save(sessionId: String) {}
+    func clear() {}
 }
 
 private let previewConversation: [ChatMessage] = [
     ChatMessage(sender: .customer, text: "What is my balance?"),
-    ChatMessage(sender: .assistant, text: "Your individual account has $4,200.50 and your Roth IRA has $900.00.", sourceArticles: ["Fees and charges"]),
+    ChatMessage(sender: .assistant, text: "Your individual account has $4,200.50 and your Roth IRA has $900.00.", sourceArticles: ["Fees and charges"], serverId: "m1", rating: .up),
     ChatMessage(sender: .customer, text: "How long does a withdrawal take?"),
     ChatMessage(sender: .assistant, text: "", stage: .lookingUp)
 ]
 
 #Preview("Chat screen") {
-    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), accessToken: "preview", onLoginExpired: {}))
+    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), feedbackService: PreviewFeedbackService(), accessToken: "preview", sessionStore: PreviewSessionStore(), onLoginExpired: {}))
 }
 
 #Preview("Message list") {
-    MessagesList(messages: previewConversation)
+    MessagesList(messages: previewConversation) { _, _ in }
 }
 
 #Preview("Bubble: customer") {
-    MessageBubble(message: previewConversation[0]).padding()
+    MessageBubble(message: previewConversation[0]) { _ in }.padding()
 }
 
 #Preview("Bubble: assistant with source") {
-    MessageBubble(message: previewConversation[1]).padding()
+    MessageBubble(message: previewConversation[1]) { _ in }.padding()
 }
 
 #Preview("Bubble: looking up") {
-    MessageBubble(message: previewConversation[3]).padding()
+    MessageBubble(message: previewConversation[3]) { _ in }.padding()
 }
 
 #Preview("Input bar") {

@@ -111,6 +111,20 @@ def test_feedback_saves_rating_and_hides_other_peoples_messages(client_as):
     assert nope.status_code == 404
 
 
+def test_history_returns_the_saved_rating_and_none_for_unrated_messages(client_as):
+    maya = client_as(MAYA)
+    done = parse_sse(chat(maya).text)[-1][1]
+    before = maya.get("/sessions/s1").json()
+    assert [m["rating"] for m in before] == [None, None]
+
+    maya.post("/chat/s1/feedback", json={"message_id": done["message_id"], "rating": "up"})
+    assert [m["rating"] for m in maya.get("/sessions/s1").json()] == [None, "up"]
+
+    # Rating again replaces the old thumb
+    maya.post("/chat/s1/feedback", json={"message_id": done["message_id"], "rating": "down"})
+    assert maya.get("/sessions/s1").json()[-1]["rating"] == "down"
+
+
 def test_model_failure_sends_error_event_and_saves_no_reply(client_as, monkeypatch):
     async def broken(messages, tools=None):
         raise RuntimeError("model down")

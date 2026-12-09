@@ -4,13 +4,16 @@ import SwiftUI
 struct AskLedgerApp: App {
     @State private var session = AppSession()
     private let client = URLSessionServerClient()
+    private let sessionStore = UserDefaultsSessionStore()
     
     var body: some Scene {
         WindowGroup {
             RootView(session: session,
                      loginService:
                         LedgerLoginService(baseAddress: ServerAddresses.ledgerCore, client: client),
-                     assistantService: LedgerAssistantService(baseURL: ServerAddresses.assistant, client: client)
+                     assistantService: LedgerAssistantService(baseURL: ServerAddresses.assistant, client: client),
+                     feedbackService: DefaultFeedbackService(client: client, baseURL: ServerAddresses.assistant),
+                     sessionStore: sessionStore
             )
         }
     }
@@ -20,10 +23,12 @@ private struct RootView: View {
     let session: AppSession
     let loginService: LoginService
     let assistantService: AssistantService
+    let feedbackService: FeedbackService
+    let sessionStore: SessionStore
     
     var body: some View {
         if let token = session.accessToken {
-            ChatView(viewModel: ChatViewModel(assistant: assistantService, accessToken: token, onLoginExpired: { session.end() }))
+            ChatView(viewModel: ChatViewModel(assistant: assistantService, feedbackService: feedbackService, accessToken: token, sessionStore: sessionStore, onLoginExpired: { sessionStore.clear(); session.end() }))
         } else {
             LoginView(viewModel: LoginViewModel(loginService: loginService, onLoggedIn: { session.start(with: $0) }))
         }
