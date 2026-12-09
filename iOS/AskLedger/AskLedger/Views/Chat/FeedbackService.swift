@@ -1,7 +1,8 @@
 import Foundation
 
-// The customer's thumb on one answer. The raw values are the exact words the server accepts ("up" or "down").
-enum AnswerRating: String, Encodable {
+// The customer's thumb on one answer. The raw values are the exact words the server uses ("up" or "down"),
+// both when we send a thumb and when it comes back in the conversation history (so Codable, not just Encodable).
+enum AnswerRating: String, Codable {
     case up, down
 }
 

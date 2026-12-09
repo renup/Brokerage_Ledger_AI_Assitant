@@ -16,9 +16,11 @@ struct LedgerAssistantService: AssistantService {
         let messageId: String
         let role: String
         let text: String
+        // The thumb saved for this message, nil when the customer never rated it
+        let rating: AnswerRating?
         enum CodingKeys: String, CodingKey {
             case messageId = "message_id"
-            case role, text
+            case role, text, rating
         }
     }
     
@@ -61,7 +63,7 @@ struct LedgerAssistantService: AssistantService {
         do {
             // role "user" is the customer; anything else is the assistant
             let stored = try await client.send(request).decoded(as: [StoredMessage].self)
-            return stored.map { ChatMessage(sender: $0.role == "user" ? .customer : .assistant, text: $0.text, serverId: $0.messageId) }
+            return stored.map { ChatMessage(sender: $0.role == "user" ? .customer : .assistant, text: $0.text, serverId: $0.messageId, rating: $0.rating) }
         } catch ServerError.unexpectedStatus(404) {
             // The server answers "not found" for a conversation with no messages yet: that is just an empty list
             return []

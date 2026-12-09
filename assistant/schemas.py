@@ -23,6 +23,9 @@ class MessageOut(BaseModel):
     # A list of {"title", "url"} items. Empty for now; real sources arrive in Phase 6.
     sources: list[dict]
     ts: datetime
+    # The customer's thumb on an assistant reply ("up" or "down"), or None if they have not rated it.
+    # Lets the app show the thumb again after a relaunch.
+    rating: str | None = None
 
     # Builds the API shape from a database row, so routers don't repeat this mapping
     @classmethod
@@ -34,6 +37,7 @@ class MessageOut(BaseModel):
             # Turn the stored JSON text back into a list
             sources=json.loads(m.sources_json),
             ts=m.created_at,
+            rating=m.rating,
         )
 
 
