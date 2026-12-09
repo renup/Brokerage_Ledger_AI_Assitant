@@ -5,10 +5,16 @@ enum AnswerUpdate: Equatable {
     case words(String)
     case sources([String])
     case failed(message: String)
+    // The server has saved the whole answer and tells us its id (needed for the thumbs)
+    case finished(messageId: String)
      
     private struct WordsPayload: Decodable { let text: String }
     private struct SourcesPayload: Decodable { let articles: [String] }
     private struct FailurePayload: Decodable { let message: String }
+    private struct FinishedPayload: Decodable {
+        let messageId: String
+        enum CodingKeys: String, CodingKey { case messageId = "message_id" }
+    }
     
     init?(eventName: String, json: Data) {
         switch eventName {
@@ -20,6 +26,10 @@ enum AnswerUpdate: Equatable {
         case "error":
             let payload = try? json.decoded(as: FailurePayload.self)
             self = .failed(message: payload?.message ?? "Something went wrong")
+        // "done" is the server's last event of an answer; it carries the id of the saved reply
+        case "done":
+            guard let payload = try? json.decoded(as: FinishedPayload.self) else { return nil }
+            self = .finished(messageId: payload.messageId)
         case "sources":
             guard let payload = try? json.decoded(as: SourcesPayload.self) else { return nil }
             self = .sources(payload.articles)

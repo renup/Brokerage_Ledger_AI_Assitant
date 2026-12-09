@@ -3,6 +3,7 @@ import Foundation
 protocol AssistantService {
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AnswerUpdate, Error>
     
+    // The earlier messages of a conversation, oldest first. Empty for a conversation with no messages yet.
     func history(sessionId: String, accessToken: String) async throws -> [ChatMessage]
 }
 
@@ -10,6 +11,7 @@ struct LedgerAssistantService: AssistantService {
     let baseURL: URL
     let client: ServerClient
     
+    // One message as the server stores it (GET /sessions/{id}); only the fields the screen needs
     private struct StoredMessage: Decodable {
         let messageId: String
         let role: String
@@ -57,9 +59,11 @@ struct LedgerAssistantService: AssistantService {
         let request = URLRequest.authorizedGet(to: baseURL.appending(path: "sessions/\(sessionId)"), bearerToken: accessToken)
         
         do {
+            // role "user" is the customer; anything else is the assistant
             let stored = try await client.send(request).decoded(as: [StoredMessage].self)
-            return stored.map { ChatMessage(sender: $0.role == "user" ? .customer : .assistant, text: $0.text) }
+            return stored.map { ChatMessage(sender: $0.role == "user" ? .customer : .assistant, text: $0.text, serverId: $0.messageId) }
         } catch ServerError.unexpectedStatus(404) {
+            // The server answers "not found" for a conversation with no messages yet: that is just an empty list
             return []
         }
     }
