@@ -7,6 +7,8 @@ enum AnswerUpdate: Equatable {
     case failed(message: String)
     // The server has saved the whole answer and tells us its id (needed for the thumbs)
     case finished(messageId: String)
+    // The assistant proposed a change (e.g. "Resend transfer #7"); nothing has happened yet
+    case approvalRequested(Proposal)
      
     private struct WordsPayload: Decodable { let text: String }
     private struct SourcesPayload: Decodable { let articles: [String] }
@@ -33,6 +35,10 @@ enum AnswerUpdate: Equatable {
         case "sources":
             guard let payload = try? json.decoded(as: SourcesPayload.self) else { return nil }
             self = .sources(payload.articles)
+        // One event per proposal; its JSON is the same shape the proposals list uses
+        case "approval_required":
+            guard let proposal = try? json.decoded(as: Proposal.self) else { return nil }
+            self = .approvalRequested(proposal)
         default:
             return nil
         }

@@ -72,5 +72,20 @@ struct AssistantServicesTests {
             try await service.history(sessionId: "abc", accessToken: "token")
         }
     }
+    
+    // The server sends the saved thumb as "up" or "down", or null when the customer never rated that answer.
+    // History must carry it onto each message so the thumb is still shown after the app is relaunched.
+    @Test func historyKeepsTheSavedThumb() async throws {
+        let storedWithThumbs = Data("""
+            [
+              {"message_id": "m1", "role": "assistant", "text": "Liked", "sources": [], "ts": "2026-12-08T10:00:00Z", "rating": "up"},
+              {"message_id": "m2", "role": "assistant", "text": "Disliked", "sources": [], "ts": "2026-12-08T10:00:02Z", "rating": "down"},
+              {"message_id": "m3", "role": "assistant", "text": "Never rated", "sources": [], "ts": "2026-12-08T10:00:04Z", "rating": null}
+            ]
+            """.utf8)
+        let (service, _) = makeService(reply: .success(storedWithThumbs))
+        let messages = try await service.history(sessionId: "abc", accessToken: "token")
+        #expect(messages.map(\.rating) == [.up, .down, nil])
+    }
 
 }

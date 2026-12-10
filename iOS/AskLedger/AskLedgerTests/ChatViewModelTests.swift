@@ -1,5 +1,6 @@
 import Testing
 @testable import AskLedger
+import Foundation
 
 // A stand-in for the real assistant service. It plays back the updates the test gives it, and answers the history
 // request with the messages the test gives it, keyed by session id, so a test can show WHICH session was asked for.
@@ -34,6 +35,36 @@ private final class FakeFeedbackService: FeedbackService {
         if let error { throw error }
         ratingsSent.append((messageId, rating))
     }
+}
+
+// A stand-in for the actions service. It counts the approvals and rejections it receives, and answers with the
+// proposal (or the error) the test chose. A class so the test can read the counts afterwards.
+private final class FakeActionsService: ActionsService {
+    var outcome: Result<Proposal, Error>
+    private(set) var approvalCount = 0
+    private(set) var rejectionCount = 0
+    
+    init(outcome: Result<Proposal, Error>) {
+        self.outcome = outcome
+    }
+    
+    func listWaitingProposals(accessToken: String) async throws -> [AskLedger.Proposal] { [] }
+    
+    func approveProposal(_ proposal: AskLedger.Proposal, accessToken: String) async throws -> AskLedger.Proposal {
+        approvalCount += 1
+        return try outcome.get()
+    }
+    
+    func rejectProposal(_ proposal: AskLedger.Proposal, accessToken: String) async throws -> AskLedger.Proposal {
+        rejectionCount += 1
+        return try outcome.get()
+    }
+}
+
+// A stand-in for Face ID: the test decides whether the customer passes the check
+private struct FakeConfirmer: Confirmer {
+    let customerIsPresent: Bool
+    func confirmCustomerIsPresent(reason: String) async -> Bool { customerIsPresent }
 }
 
 // Remembers the session id in memory instead of the phone's real saved data, so tests never touch it.
@@ -72,11 +103,15 @@ struct ChatViewModelTests {
         historyError: Error? = nil,
         sessionStore: SessionStore = FakeSessionStore(),
         feedbackService: FeedbackService = FakeFeedbackService(),
+    actionsService: ActionsService = FakeActionsService(outcome: .failure(ServerError.notReachable)),
+        customerIsPresent: Bool = true,
         loginExpired: LoginExpiredCounter = LoginExpiredCounter()
     ) -> ChatViewModel {
         ChatViewModel(
             assistant: FakeAssistantService(updates: updates, errorAtTheEnd: errorAtTheEnd,
                                             historyBySessionId: historyBySessionId, historyError: historyError), feedbackService: feedbackService,
+            actionsService: actionsService,
+            confirmer: FakeConfirmer(customerIsPresent: customerIsPresent),
             accessToken: "token",
             sessionStore: sessionStore,
             onLoginExpired: { loginExpired.count += 1 }
@@ -264,6 +299,103 @@ struct ChatViewModelTests {
         #expect(viewModel.messages[0].rating == nil)
         #expect(feedbackService.ratingsSent.isEmpty)
     }
+    
+    // MARK: Proposals (the approval cards)
+    
+    // A proposal as the server sends it, in the given status ("proposed", "executed", "failed", "rejected")
+    private func makeProposal(status: String, failureReason: String? = nil) throws -> Proposal {
+        let result = failureReason.map { #"{"reason": "\#($0)"}"# } ?? "null"
+        return try Data(#"{"action_id": "a1", "summary": "Resend transfer #7", "status": "\#(status)", "result": \#(result)}"#.utf8)
+            .decoded(as: Proposal.self)
+    }
+    
+    // A view model whose last answer holds one waiting proposal, as after the customer asked for a change.
+    // `afterwards` is what the server will say when the customer decides.
+    private func makeViewModelShowingProposal(
+        afterwards: Result<Proposal, Error>,
+        customerIsPresent: Bool = true,
+        loginExpired: LoginExpiredCounter = LoginExpiredCounter(),
+        actions: FakeActionsService? = nil) async throws -> (viewModel: ChatViewModel, actions: FakeActionsService) {
+        let actions = actions ?? FakeActionsService(outcome: afterwards)
+        let waiting = try makeProposal(status: "proposed")
+        let viewModel = makeViewModel(updates: [.words("Prepared."), .approvalRequested(waiting), .finished(messageId: "m1")], actionsService: actions, customerIsPresent: customerIsPresent, loginExpired: loginExpired)
+        
+        viewModel.draft = "Please retry my transfer"
+        await viewModel.sendDraft()
+        return (viewModel, actions)
+    }
+    
+    // The one proposal on the latest answer; stops the test if there is none
+    private func shownProposal(in viewModel: ChatViewModel) throws -> Proposal {
+        try #require(viewModel.messages.last?.proposals.first)
+    }
+    
+    @Test func proposedChangeAppearsOnTheAnswer() async throws {
+        let (viewModel, _) = try await makeViewModelShowingProposal(afterwards: .success(try makeProposal(status: "executed")))
+        #expect(viewModel.messages.last?.proposals.map(\.id) == ["a1"])
+        #expect(try shownProposal(in: viewModel).status == .proposed)
+    }
+    
+    @Test func approvingShowsTheOutcome() async throws {
+        let (viewModel, actions) = try await makeViewModelShowingProposal(afterwards: .success(try makeProposal(status: "executed")))
+        await viewModel.approve(try shownProposal(in: viewModel))
+        #expect(viewModel.messages.last?.proposals.map(\.id) == ["a1"])
+        #expect(actions.approvalCount == 1)
+        #expect(viewModel.proposalIdsBeingDecided.isEmpty)
+        #expect(try shownProposal(in: viewModel).status == .executed)
+    }
+    
+    // The server answers 200 even when the change could not run: the card shows the reason it gave
+    @Test func approvedChangeThatFailedShowsTheReason() async throws {
+        let failed = try makeProposal(status: "failed", failureReason: "Transfer already completed")
+        let (viewModel, _) = try await makeViewModelShowingProposal(afterwards: .success(failed))
+        await viewModel.approve(try shownProposal(in: viewModel))
+        #expect(try shownProposal(in: viewModel).failureReason == "Transfer already completed")
+        #expect(try shownProposal(in: viewModel).status == .failed)
+    }
+    
+    // Face ID not passed: nothing is sent, and the card still waits for the customer
+    @Test func approvingWithoutFaceIdSendsNothing() async throws {
+        let (viewModel, actions) = try await makeViewModelShowingProposal(afterwards: .success(try makeProposal(status: "executed")), customerIsPresent: false)
+        await viewModel.approve(try shownProposal(in: viewModel))
+        #expect(actions.approvalCount == 0)
+        #expect(try shownProposal(in: viewModel).status == .proposed)
+    }
+    
+    // Saying no cannot hurt the account, so it needs no Face ID: the rejection is sent even when the check fails
+    @Test func rejectingNeedsNoFaceID() async throws {
+        let (viewModel, actions) = try await makeViewModelShowingProposal(afterwards: .success(try makeProposal(status: "rejected")), customerIsPresent: false)
+        await viewModel.reject(try shownProposal(in: viewModel))
+        #expect(actions.rejectionCount == 1)
+        #expect(try shownProposal(in: viewModel).status == .rejected)
+    }
+    
+    // If the server could not be reached the screen must not claim a decision: the card stays as it was
+    @Test func unreachableServerLeavesTheCardWaiting() async throws {
+        let (viewModel, _) = try await makeViewModelShowingProposal(afterwards: .failure(ServerError.notReachable))
+        await viewModel.approve(try shownProposal(in: viewModel))
+        #expect(try shownProposal(in: viewModel).status == .proposed)
+        #expect(viewModel.state == .failed(message: "Could not send your decision. Please try again."))
+    }
+    
+    @Test func expiredLoginWhileDecidingSendsTheCustomerToLogin() async throws {
+        let loginExpired = LoginExpiredCounter()
+        let (viewModel, _) = try await makeViewModelShowingProposal(afterwards: .failure(ServerError.unauthorized), loginExpired: loginExpired)
+        await viewModel.reject(try shownProposal(in: viewModel))
+        #expect(loginExpired.count == 1)
+    }
+    
+    // Once decided, a card can not be decided again (a second tap or the other button does nothing)
+    @Test func decidedProposalCannotBeDecidedAgain() async throws {
+        let (viewModel, actions) = try await makeViewModelShowingProposal(afterwards: .success(try makeProposal(status: "executed")))
+        await viewModel.approve(try shownProposal(in: viewModel))
+        await viewModel.approve(try shownProposal(in: viewModel))
+        await viewModel.reject(try shownProposal(in: viewModel))
+        #expect(actions.approvalCount == 1)
+        #expect(actions.rejectionCount == 0)
+        #expect(try shownProposal(in: viewModel).status == .executed)
+    }
+
 }
 
 

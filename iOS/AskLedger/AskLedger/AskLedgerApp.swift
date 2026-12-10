@@ -13,6 +13,8 @@ struct AskLedgerApp: App {
                         LedgerLoginService(baseAddress: ServerAddresses.ledgerCore, client: client),
                      assistantService: LedgerAssistantService(baseURL: ServerAddresses.assistant, client: client),
                      feedbackService: DefaultFeedbackService(client: client, baseURL: ServerAddresses.assistant),
+                     actionsService: DefaultActionsService(client: client, baseURL: ServerAddresses.assistant),
+                     confirmer: LocalAuthenticationConfirmer(),
                      sessionStore: sessionStore
             )
         }
@@ -24,11 +26,13 @@ private struct RootView: View {
     let loginService: LoginService
     let assistantService: AssistantService
     let feedbackService: FeedbackService
+    let actionsService: ActionsService
+    let confirmer: Confirmer
     let sessionStore: SessionStore
     
     var body: some View {
         if let token = session.accessToken {
-            ChatView(viewModel: ChatViewModel(assistant: assistantService, feedbackService: feedbackService, accessToken: token, sessionStore: sessionStore, onLoginExpired: { sessionStore.clear(); session.end() }))
+            ChatView(viewModel: ChatViewModel(assistant: assistantService, feedbackService: feedbackService, actionsService: actionsService, confirmer: confirmer, accessToken: token, sessionStore: sessionStore, onLoginExpired: { sessionStore.clear(); session.end() }))
         } else {
             LoginView(viewModel: LoginViewModel(loginService: loginService, onLoggedIn: { session.start(with: $0) }))
         }
