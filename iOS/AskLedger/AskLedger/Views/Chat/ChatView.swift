@@ -8,7 +8,11 @@ struct ChatView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            MessagesList(messages: viewModel.messages) { message, rating in
+            MessagesList(messages: viewModel.messages,
+                         proposalIdsBeingDecided: viewModel.proposalIdsBeingDecided,
+                         onApprove: {proposal in Task { await viewModel.approve(proposal) }},
+                         onReject: {proposal in Task { await viewModel.reject(proposal) }}
+            ) { message, rating in
                 Task { await viewModel.rate(message, as: rating)}
             }
             ChatStatus(state: viewModel.state)
@@ -25,6 +29,9 @@ struct ChatView: View {
 
 private struct MessagesList: View {
     let messages: [ChatMessage]
+    let proposalIdsBeingDecided: Set<String>
+    let onApprove: (Proposal) -> Void
+    let onReject: (Proposal) -> Void
     let onRate: (ChatMessage, AnswerRating) -> Void
     
     var body: some View {
@@ -32,7 +39,7 @@ private struct MessagesList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(messages) { message in
-                        MessageBubble(message: message) { onRate(message, $0) }.id(message.id)
+                        MessageBubble(message: message, proposalIdsBeingDecided: proposalIdsBeingDecided, onApprove: onApprove, onReject: onReject) { onRate(message, $0) }.id(message.id)
                     }
                 }
                 .padding()
@@ -48,6 +55,9 @@ private struct MessagesList: View {
 
 private struct MessageBubble: View {
     let message: ChatMessage
+    let proposalIdsBeingDecided: Set<String>
+    let onApprove: (Proposal) -> Void
+    let onReject: (Proposal) -> Void
     let onRate: (AnswerRating) -> Void
     
     private var isFromCustomer: Bool {
@@ -72,6 +82,13 @@ private struct MessageBubble: View {
                 Text("Source: " + message.sourceArticles.joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            // The changes the assistant proposed in this answer, one card each
+            ForEach(message.proposals) { proposal in
+                ProposalCard(proposal: proposal,
+                             isBeingDecided: proposalIdsBeingDecided.contains(proposal.id),
+                             onApprove: { onApprove(proposal) },
+                             onReject: { onReject(proposal) } )
             }
             // Only a saved, finished assistant answer can be rated
             if !isFromCustomer, message.serverId != nil, message.stage == .complete {
@@ -103,6 +120,59 @@ private struct RatingButtons: View {
         .font(.footnote)
         .foregroundStyle(.secondary)
     }
+}
+
+// One proposed change under an answer: what it would do, and what the customer can do about it.
+// The card holds no state: what it shows comes from the proposal's status, which the view model keeps current.
+private struct ProposalCard: View {
+    let proposal: Proposal
+    // True while a decision is on its way to the server: a spinner replaces the buttons (no double taps)
+    let isBeingDecided: Bool
+    let onApprove: () -> Void
+    let onReject: () -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(proposal.summary)
+                .font(.subheadline.weight(.semibold))
+            
+            switch proposal.status {
+            case .proposed:
+                if isBeingDecided {
+                    ProgressView()
+                } else {
+                    HStack(spacing: 10) {
+                       Button("Approve", action: onApprove)
+                            .buttonStyle(.borderedProminent)
+                        Button("Reject", action: onReject)
+                            .buttonStyle(.bordered)
+                    }
+                }
+            // Seen only for a moment: the server has accepted the approval and is making the change
+            case .approved:
+                Label("Working on it...", systemImage: "clock")
+            case .rejected:
+                Label("Cancelled", systemImage: "xmark.circle")
+                    .foregroundStyle(.secondary)
+            case .executed:
+                Label("Done", systemImage: "checkmark.circle")
+                    .foregroundStyle(.green)
+            case .failed:
+                // The server answers 200 even when the change could not run: the reason is in the proposal
+                Label(proposal.failureReason ?? "Failed", systemImage:  "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            case .expired:
+                Label("Expired. Ask again if you still want this.", systemImage: "clock.badge.exclamationmark")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.footnote)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+    
 }
 
 private struct ChatStatus: View {
@@ -141,6 +211,28 @@ private struct PreviewFeedbackService: FeedbackService {
     func rate(messageId: String, as rating: AnswerRating, sessionId: String, accessToken: String) async throws {}
 }
 
+// Shows the approval cards without a server: the list is empty and every decision returns the proposal unchanged
+private struct PreviewActionsService: ActionsService {
+    func listWaitingProposals(accessToken: String) async throws -> [Proposal] { [] }
+    func approveProposal(_ proposal: Proposal, accessToken: String) async throws -> Proposal { proposal }
+    func rejectProposal(_ proposal: Proposal, accessToken: String) async throws -> Proposal { proposal }
+}
+
+// Always says yes, so Approve can be tried in a preview without Face ID
+private struct PreviewConfirmer: Confirmer {
+    func confirmCustomerIsPresent(reason: String) async -> Bool { true }
+}
+
+// A Proposal normally comes from the server's JSON; previews build one directly (debug builds only)
+private extension Proposal {
+    init(actionId: String, summary: String, status: ProposalStatus, failureReason: String? = nil) {
+        self.actionId = actionId
+        self.summary = summary
+        self.status = status
+        self.failureReason = failureReason
+    }
+}
+
 private struct PreviewAssistantService: AssistantService {
     func streamAnswer(for question: String, sessionId: String, accessToken: String) -> AsyncThrowingStream<AnswerUpdate, Error> {
         AsyncThrowingStream { continuation in
@@ -171,24 +263,48 @@ private let previewConversation: [ChatMessage] = [
     ChatMessage(sender: .assistant, text: "", stage: .lookingUp)
 ]
 
+// An answer with one card in each state the customer can see: waiting, done, and failed with the server's reason
+private let previewConversationWithProposals: [ChatMessage] = [
+    ChatMessage(sender: .customer, text: "Please retry my failed transfer and change my name to Jane Doe."),
+    ChatMessage(sender: .assistant,
+                text: "I have prepared two changes for you to approve. Nothing is done until you approve.",
+                serverId: "m5",
+                proposals: [
+                    Proposal(actionId: "a1", summary: "Resend transfer #7", status: .proposed),
+                    Proposal(actionId: "a2", summary: "Change legal name to Jane Doe", status: .executed),
+                    Proposal(actionId: "a3", summary: "Cancel withdrawal #3", status: .failed, failureReason: "The withdrawal was already paid out"),
+                    Proposal(actionId: "a4", summary: "Resend transfer #9", status: .rejected)
+                ])
+]
+
 #Preview("Chat screen") {
-    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), feedbackService: PreviewFeedbackService(), accessToken: "preview", sessionStore: PreviewSessionStore(), onLoginExpired: {}))
+    ChatView(viewModel: ChatViewModel(assistant: PreviewAssistantService(), feedbackService: PreviewFeedbackService(), actionsService: PreviewActionsService(), confirmer: PreviewConfirmer(), accessToken: "preview", sessionStore: PreviewSessionStore(), onLoginExpired: {}))
+}
+
+// One card in each state: waiting (Approve and Reject), done, failed with the server's reason, and cancelled
+#Preview("Answer with proposals") {
+    MessagesList(messages: previewConversationWithProposals, proposalIdsBeingDecided: [], onApprove: { _ in }, onReject: { _ in }) { _, _ in }
+}
+
+// A card whose decision is on its way to the server: a spinner instead of the buttons
+#Preview("Card: deciding") {
+    MessageBubble(message: previewConversationWithProposals[1], proposalIdsBeingDecided: ["a1"], onApprove: { _ in }, onReject: { _ in }) { _ in }.padding()
 }
 
 #Preview("Message list") {
-    MessagesList(messages: previewConversation) { _, _ in }
+    MessagesList(messages: previewConversation, proposalIdsBeingDecided: [], onApprove: { _ in }, onReject: { _ in }) { _, _ in }
 }
 
 #Preview("Bubble: customer") {
-    MessageBubble(message: previewConversation[0]) { _ in }.padding()
+    MessageBubble(message: previewConversation[0], proposalIdsBeingDecided: [], onApprove: { _ in }, onReject: { _ in }) { _ in }.padding()
 }
 
 #Preview("Bubble: assistant with source") {
-    MessageBubble(message: previewConversation[1]) { _ in }.padding()
+    MessageBubble(message: previewConversation[1], proposalIdsBeingDecided: [], onApprove: { _ in }, onReject: { _ in }) { _ in }.padding()
 }
 
 #Preview("Bubble: looking up") {
-    MessageBubble(message: previewConversation[3]) { _ in }.padding()
+    MessageBubble(message: previewConversation[3], proposalIdsBeingDecided: [], onApprove: { _ in }, onReject: { _ in }) { _ in }.padding()
 }
 
 #Preview("Input bar") {

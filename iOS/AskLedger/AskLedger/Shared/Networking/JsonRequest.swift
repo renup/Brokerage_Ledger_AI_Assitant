@@ -19,4 +19,12 @@ extension URLRequest {
         request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         return request
     }
+    
+    // A POST for a logged-in customer that sends no body: the action is in the URL (e.g. /actions/{id}/approve)
+    static func authorizedPost(to url: URL, bearerToken: String) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
 }

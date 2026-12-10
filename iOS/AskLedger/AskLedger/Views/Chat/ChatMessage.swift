@@ -13,4 +13,6 @@ struct ChatMessage: Identifiable, Equatable {
     var serverId: String? = nil
     // The customer's thumb on this answer, nil if none yet
     var rating: AnswerRating? = nil
+    // Changes the assistant proposed in this answer, shown as cards under it. Usually none; a message can hold several.
+    var proposals: [Proposal] = []
 }
