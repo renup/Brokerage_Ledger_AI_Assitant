@@ -3,6 +3,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import time
 
 from assistant import llm
 from assistant.llm import tool_request_message, tool_result_message, ToolCall
@@ -33,6 +34,8 @@ class ToolRecord:
     name: str
     arguments: str
     result: str
+    # How long the lookup took, in milliseconds. 0 for a call we refused and for records saved before tracing.
+    duration_ms: int = 0
 
 
 # Everything looked up in ONE round, reported once all the results are in.
@@ -110,15 +113,21 @@ async def run_agent(
         # Do all the lookups AT THE SAME TIME instead of one after another. If two lookups take
         # 1 second each, this finishes in about 1 second, not 2. gather() waits until every one is
         # done and gives the results back in the same order as to_run, so each result still
-        # lines up with the request it answers.
-        results = await asyncio.gather(*(registry.execute(context, c.name, c.arguments) for c in to_run))
+        # lines up with the request it answers. Each lookup also reports how long it took, in milliseconds.
+        async def run_and_time(call):
+            started = time.perf_counter()
+            result = await registry.execute(context, call.name, call.arguments)
+            return result, round((time.perf_counter() - started) * 1000)
+
+        timed_results = await asyncio.gather(*(run_and_time(c) for c in to_run))
+        results = [result for result, _ in timed_results]
 
         # Hand each result back to the model, labelled with the id of the request it answers.
         # "records" also remembers each one, so ChatService can save them for later turns.
         records = []
-        for call, result in zip(to_run, results):
+        for call, (result, duration_ms) in zip(to_run, timed_results):
             conversation.append(tool_result_message(call.id, result))
-            records.append(ToolRecord(call.id, call.name, call.arguments, result))
+            records.append(ToolRecord(call.id, call.name, call.arguments, result, duration_ms))
 
         # The model must get an answer to EVERY request it made, or its next turn is malformed.
         # For requests we refused to run (over the limit), the answer is "too many lookups".

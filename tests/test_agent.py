@@ -141,3 +141,20 @@ def test_a_required_call_runs_without_asking_the_model_and_the_model_then_answer
     # The model was asked exactly once, and that one time it could already see the search result
     assert len(calls) == 1
     assert any(m["role"] == "tool" for m in calls[0][0])
+
+
+# Each lookup reports how long IT took, even though the lookups run together
+def test_each_lookup_reports_its_own_duration(monkeypatch):
+    fake_model(monkeypatch, [[ToolCall("c1", "get_accounts", "{}")], ["done"]])
+    events = collect(FakeRegistry(delay=0.05))
+    [round_] = [e for e in events if isinstance(e, ToolRound)]
+    assert 45 <= round_.records[0].duration_ms < 500
+
+
+# A lookup we refused to run (over the limit) took no time
+def test_a_refused_lookup_has_no_duration(monkeypatch):
+    many = [ToolCall(f"c{i}", "get_accounts", "{}") for i in range(MAX_TOOL_CALLS + 2)]
+    fake_model(monkeypatch, [many, ["done"]])
+    events = collect(FakeRegistry())
+    [round_] = [e for e in events if isinstance(e, ToolRound)]
+    assert [r.duration_ms for r in round_.records[-2:]] == [0, 0]
