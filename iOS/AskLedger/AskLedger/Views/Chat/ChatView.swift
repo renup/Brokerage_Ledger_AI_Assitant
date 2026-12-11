@@ -23,6 +23,7 @@ struct ChatView: View {
         // Runs once when the screen appears: shows the earlier messages
         .task {
             await viewModel.loadHistory()
+            await viewModel.showWaitingProposals()
         }
     }
 }
