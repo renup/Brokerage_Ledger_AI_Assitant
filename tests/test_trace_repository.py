@@ -11,7 +11,7 @@ from assistant.repositories.traces import TraceRepository
 @pytest.fixture(autouse=True)
 def empty_trace_tables():
     with Session(engine) as session:
-        session.exec(text("TRUNCATE trace_spans, turn_traces CASCADE"))
+        session.exec(text("TRUNCATE trace_spans, turn_traces, messages CASCADE"))
         session.commit()
 
 
@@ -42,3 +42,63 @@ def test_nothing_is_saved_until_the_caller_commits():
         db.rollback()
     with Session(engine) as db:
         assert db.get(StoredTurnTrace, "t1") is None
+
+
+# ---- the report queries ----
+
+from datetime import datetime, timedelta, timezone
+
+from assistant.models import Message
+
+
+def save_turn(trace_id, outcome="answered", age=timedelta(0), steps=(), rating=None):
+    with Session(engine) as db:
+        trace = make_trace(trace_id)
+        trace.outcome = outcome
+        trace.created_at = datetime.now(timezone.utc) - age
+        TraceRepository(db).add(trace, [make_span(trace_id, name, duration_ms=ms) for name, ms in steps])
+        db.add(Message(message_id=f"m-{trace_id}", session_id="s1", customer_id_hash="maya", role="assistant",
+                       text="x", trace_id=trace_id, rating=rating))
+        db.commit()
+
+
+LAST_HOUR = datetime.now(timezone.utc) - timedelta(hours=1)
+
+
+def test_timing_reports_median_slow_and_worst_for_each_step_slowest_first():
+    for i, ms in enumerate([100, 200, 300, 400, 1000]):
+        save_turn(f"t{i}", steps=[("model", ms), ("route", 10)])
+    with Session(engine) as db:
+        [model, route] = TraceRepository(db).timing_by_step(LAST_HOUR)
+    assert model[0] == "model" and model[1] == 5
+    assert model[2] == 300 and model[4] == 1000
+    assert 400 < model[3] <= 1000
+    assert route[0] == "route" and route[2] == 10
+
+
+def test_turns_older_than_the_window_are_left_out():
+    save_turn("old", steps=[("model", 9999)], age=timedelta(hours=5))
+    save_turn("new", steps=[("model", 100)])
+    with Session(engine) as db:
+        [model] = TraceRepository(db).timing_by_step(LAST_HOUR)
+    assert model[1] == 1 and model[4] == 100
+
+
+def test_outcomes_are_counted_most_common_first():
+    save_turn("a"), save_turn("b"), save_turn("c", outcome="error")
+    with Session(engine) as db:
+        assert TraceRepository(db).outcome_counts(LAST_HOUR) == [("answered", 2), ("error", 1)]
+
+
+def test_thumbs_count_only_rated_replies():
+    save_turn("a", rating="up"), save_turn("b", rating="down"), save_turn("c", rating="down"), save_turn("d")
+    with Session(engine) as db:
+        assert TraceRepository(db).thumbs_since(LAST_HOUR) == (3, 2)
+
+
+def test_an_empty_window_gives_empty_results():
+    with Session(engine) as db:
+        repo = TraceRepository(db)
+        assert repo.timing_by_step(LAST_HOUR) == []
+        assert repo.outcome_counts(LAST_HOUR) == []
+        assert repo.thumbs_since(LAST_HOUR) == (0, 0)
