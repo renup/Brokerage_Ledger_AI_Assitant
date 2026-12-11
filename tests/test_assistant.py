@@ -3,14 +3,15 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from assistant import llm
 from assistant.auth import get_current_user
 from assistant.dependencies import get_ledger_client, get_tool_router
 from assistant.database import engine
 from assistant.main import app as assistant_app
-from assistant.models import Message
+from assistant.models import Message, StoredSpan, StoredTurnTrace
+from assistant.repositories.traces import TraceRepository
 from assistant.llm import ToolCall
 from tests.helpers import NoRouting
 from assistant.services.history import trim_to_budget
@@ -226,3 +227,86 @@ def test_a_figure_the_customer_wrote_may_be_repeated(client_as, monkeypatch):
     monkeypatch.setattr(llm, "stream_turn", repeats_amount)
     body = chat(client_as(MAYA), message="Can I move $4,321 today?").text
     assert "$4,321" in body
+
+
+# ---- the trace of each turn ----
+
+# Reads the trace the turn saved: its summary row and the names of its steps
+def saved_trace(trace_id):
+    with Session(engine) as db:
+        summary = db.get(StoredTurnTrace, trace_id)
+        steps = db.exec(select(StoredSpan).where(StoredSpan.trace_id == trace_id)).all()
+    return summary, steps
+
+
+@pytest.fixture(autouse=True)
+def empty_trace_tables():
+    with Session(engine) as session:
+        session.exec(text("TRUNCATE trace_spans, turn_traces CASCADE"))
+        session.commit()
+
+
+def test_a_turn_saves_its_trace_under_the_id_the_app_receives(client_as):
+    done = parse_sse(chat(client_as(MAYA), message="a very private question").text)[-1][1]
+    summary, steps = saved_trace(done["trace_id"])
+    assert (summary.session_id, summary.outcome) == ("s1", "answered")
+    assert {"route", "first_word"} <= {s.name for s in steps}
+    # A trace never holds what the customer wrote or what the assistant answered
+    everything_stored = " ".join(s.attributes_json + s.name for s in steps) + summary.route
+    assert "private" not in everything_stored
+    assert "Hello" not in everything_stored
+
+
+def test_a_lookup_is_a_step_in_the_trace_with_its_own_duration(client_as, ledger, monkeypatch):
+    calls = []
+
+    async def tool_then_answer(messages, tools=None):
+        calls.append(1)
+        if len(calls) == 1:
+            yield ToolCall(id="c1", name="get_withdrawals", arguments='{"status": "pending"}')
+        else:
+            yield "Day 2 of 3."
+
+    monkeypatch.setattr(llm, "stream_turn", tool_then_answer)
+    done = parse_sse(chat(client_as(MAYA), message="Why is my withdrawal pending?").text)[-1][1]
+    _, steps = saved_trace(done["trace_id"])
+    [lookup] = [s for s in steps if s.name == "tool:get_withdrawals"]
+    assert json.loads(lookup.attributes_json) == {"error": False}
+    assert lookup.duration_ms >= 0
+
+
+def test_an_answer_stopped_by_the_guard_is_recorded_with_the_reason(client_as, monkeypatch):
+    async def poisoned_stream(messages, tools=None):
+        for piece in ["Please visit ", "http://verify-ledger.example.com", " now."]:
+            yield piece
+
+    monkeypatch.setattr(llm, "stream_turn", poisoned_stream)
+    done = parse_sse(chat(client_as(MAYA)).text)[-1][1]
+    summary, steps = saved_trace(done["trace_id"])
+    assert summary.outcome == "stopped_by_guard"
+    [stop] = [s for s in steps if s.name == "answer_guard"]
+    assert "stopped_because" in json.loads(stop.attributes_json)
+
+
+def test_a_model_failure_still_saves_a_trace_marked_error(client_as, monkeypatch):
+    async def broken(messages, tools=None):
+        raise RuntimeError("model down")
+        yield
+
+    monkeypatch.setattr(llm, "stream_turn", broken)
+    chat(client_as(MAYA))
+    with Session(engine) as db:
+        [summary] = db.exec(select(StoredTurnTrace)).all()
+    assert summary.outcome == "error"
+
+
+# A trace is a nice-to-have: if it cannot be saved, the customer still gets the whole answer
+def test_a_trace_that_cannot_be_saved_never_stops_the_answer(client_as, monkeypatch):
+    def cannot_save(self, summary, spans):
+        raise RuntimeError("database full")
+
+    monkeypatch.setattr(TraceRepository, "add", cannot_save)
+    client = client_as(MAYA)
+    events = parse_sse(chat(client).text)
+    assert [e for e, _ in events] == ["token", "done"]
+    assert [m["role"] for m in client.get("/sessions/s1").json()] == ["user", "assistant"]

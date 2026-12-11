@@ -21,6 +21,12 @@ class TurnTrace:
         self.spans: list[Span] = []
         self._turn_started = time.perf_counter()
 
+    # Adds a step that was timed somewhere else (each tool times itself inside the agent loop). It is placed
+    # so that it ends now.
+    def add_step_that_ended(self, name: str, duration_ms: int, **attributes) -> None:
+        ended_at_ms = self.total_ms()
+        self.spans.append(Span(name, max(0, ended_at_ms - duration_ms), duration_ms, dict(attributes)))
+
     # Times the steps inside a "with" block. The block gets a dict it can add facts to as it learns them
     # (for example how many passages the search kept). A step that raises is still recorded, marked error=True.
     @contextmanager

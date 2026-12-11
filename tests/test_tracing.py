@@ -51,3 +51,20 @@ def test_total_time_covers_every_step():
     with trace.timed_step("route"):
         time.sleep(0.02)
     assert trace.total_ms() >= 20
+
+
+def test_a_step_timed_elsewhere_is_placed_so_that_it_ends_now():
+    trace = TurnTrace("t1")
+    time.sleep(0.05)
+    trace.add_step_that_ended("tool:get_accounts", 30, error=False)
+    [span] = trace.spans
+    assert span.duration_ms == 30
+    # It ended about now (50 ms into the turn), so it started about 20 ms in
+    assert 10 <= span.started_at_ms <= 45
+    assert span.attributes == {"error": False}
+
+
+def test_a_step_longer_than_the_turn_so_far_never_starts_before_the_turn():
+    trace = TurnTrace("t1")
+    trace.add_step_that_ended("tool:get_accounts", 5000)
+    assert trace.spans[0].started_at_ms == 0

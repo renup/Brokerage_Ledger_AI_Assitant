@@ -15,6 +15,9 @@ from assistant.errors import NotFoundError
 from assistant.models import Message
 from assistant.repositories.messages import MessageRepository
 from assistant.repositories.actions import ActionRepository
+from assistant.repositories.traces import TraceRepository
+from assistant.services.trace_rows import rows_for_saving
+from assistant.services.tracing import TurnTrace
 from assistant.repositories.audit import AuditRepository
 from assistant.schemas import ProposalOut
 from assistant.services.agent import ToolRound, ToolStarted
@@ -107,6 +110,14 @@ class ChatService:
     async def stream_reply(self, messages: list[dict], session_id: str, owner: str) -> AsyncIterator[str]:
         message_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
+        trace = TurnTrace(trace_id)
+        outcome = "answered"
+        route = ""
+
+        # Notes how long the customer waited for the first word. Called before each word is released, but records only once.
+        def note_first_word():
+            if not any(span.name == "first_word" for span in trace.spans):
+                trace.add_step_that_ended("first_word", trace.total_ms())
 
         # Filled by the tools while they run, announced to the app after each round
         pending = PendingAnnouncements()
@@ -125,10 +136,13 @@ class ChatService:
             help_search = self._help_search_function_for_tools([])
             # Switched off: the whole message is one request, routed exactly as before splitting existed.
             # Switched on: cut it into its separate requests and route each (usually there is just one).
-            if settings.split_multi_part_messages:
-                routed_parts = await split_and_route_message(self.router, messages, self.registry, help_search)
-            else:
-                routed_parts = [await route_message_as_one_request(self.router, messages, self.registry, help_search)]
+            with trace.timed_step("route") as facts:
+                if settings.split_multi_part_messages:
+                    routed_parts = await split_and_route_message(self.router, messages, self.registry, help_search)
+                else:
+                    routed_parts = [await route_message_as_one_request(self.router, messages, self.registry, help_search)]
+                route = ",".join(sorted({group.value for part in routed_parts for group in (part.groups or ())}))
+                facts["groups"] = route
             # Then answer the parts in order: a request with one part is answered exactly as before (that part's tools, one agent run)
             events = answer_routed_parts_in_order(routed_parts, messages, self.registry, context)
             # The events are the same kinds run_agent reports: words for the customer, "a tool is running", and a finished round of lookups
@@ -140,6 +154,7 @@ class ChatService:
                     # The part before is finished: check whatever it left unfinished under ITS rules, then start fresh
                     for safe_text in guard.release_unfinished_sentence():
                         parts.append(safe_text)
+                        note_first_word()
                         yield sse("token", {"text": safe_text})
                     guard.start_next_part()
                 elif isinstance(event, ToolRound):
@@ -148,6 +163,7 @@ class ChatService:
                     # Ledger results back the figures in an answer. Help passages do NOT: a poisoned passage
                     # would vouch for its own fake figure.
                     for record in event.records:
+                        trace.add_step_that_ended(f"tool:{record.name}", record.duration_ms, error="error" in json.loads(record.result))
                         if record.name != "search_help_center":
                             guard.trust_figures_in(record.result)
                             guard.stop_checking_turnarounds_for_this_answer()
@@ -156,19 +172,27 @@ class ChatService:
                 else:
                     for safe_text in guard.release_completed_sentences(event.text):
                         parts.append(safe_text)
+                        note_first_word()
                         yield sse("token", {"text": safe_text})
             for safe_text in guard.release_unfinished_sentence():
                 parts.append(safe_text)
+                note_first_word()
                 yield sse("token", {"text": safe_text})
+            if guard.stopped_because:
+                outcome = "stopped_by_guard"
+                trace.add_step_that_ended("answer_guard", 0, stopped_because=guard.stopped_because)
         except Exception:
             # Log the real cause for us; tell the client only something safe
             logger.exception("Model call failed (trace_id=%s)", trace_id)
+            outcome = "error"
+            await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
             yield sse("error", {"message": "The assistant is unavailable right now. Please try again"})
             return
 
         reply = self._assemble_reply(message_id, trace_id, session_id, owner, parts, rounds)
         # Save in a worker thread so the (blocking) database call doesn't freeze other streams
         await run_in_threadpool(self._save_reply, reply)
+        await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
 
         # Save first, then say "done", so a client never hears "done" about an unsaved reply
         yield sse("done", {"message_id": message_id, "trace_id": trace_id})
@@ -214,6 +238,17 @@ class ChatService:
     def _save_reply(self, reply: Message) -> None:
         with self.session_factory() as db:
             MessageRepository(db).add(reply)
+
+    # Saved in its own session, like the reply. A trace that cannot be saved is logged and dropped:
+    # it must never stop a customer getting an answer.
+    def _save_trace(self, trace: TurnTrace, session_id: str, owner: str, route: str, outcome: str) -> None:
+        try:
+            summary, spans = rows_for_saving(trace,session_id, owner, route, outcome)
+            with self.session_factory() as db:
+                TraceRepository(db).add(summary, spans)
+                db.commit()
+        except Exception:
+            logger.warning("Could not save trace %s", trace.trace_id, exc_info=True)
 
     # Builds the function the propose tools call to save a proposal. Like _save_reply it opens its
     # OWN database session, because the request's session may be closed while the reply streams.
