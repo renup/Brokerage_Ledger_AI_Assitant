@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import text
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from assistant.models import StoredSpan, StoredTurnTrace
 
@@ -10,6 +10,30 @@ from assistant.models import StoredSpan, StoredTurnTrace
 class TraceRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    # This customer's turns, newest first, for the Developer mode screen
+    def list_for_customer(self, owner: str, limit: int = 20) -> list[StoredTurnTrace]:
+        return list(
+            self.db.exec(
+                select(StoredTurnTrace)
+                .where(StoredTurnTrace.customer_id_hash == owner)
+                .order_by(StoredTurnTrace.created_at.desc())
+                .limit(limit)
+            ).all()
+        )
+
+    # One of this customer's turns with its steps in the order they started. None if there is no such turn
+    # OR it belongs to someone else: the caller cannot tell the two apart.
+    def get_for_customer(self, trace_id: str, owner: str) -> tuple[StoredTurnTrace, list[StoredSpan]] | None:
+        turn = self.db.exec(
+            select(StoredTurnTrace).where(StoredTurnTrace.trace_id == trace_id, StoredTurnTrace.customer_id_hash == owner)
+        ).first()
+        if turn is None:
+            return None
+        steps = self.db.exec(
+            select(StoredSpan).where(StoredSpan.trace_id == trace_id).order_by(StoredSpan.started_at_ms, StoredSpan.id)
+        ).all()
+        return turn, list(steps)
 
     # How long each kind of step takes, across every customer's turns since "since": typical (median), slow
     # (95th percentile) and worst. Numbers and step names only, no customer data. Slowest typical step first.
