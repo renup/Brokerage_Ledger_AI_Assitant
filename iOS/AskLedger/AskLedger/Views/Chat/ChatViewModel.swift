@@ -104,6 +104,23 @@ final class ChatViewModel {
         }
     }
     
+    // Runs once when the chat opens, after the history is shown. The server does not say which message a
+    // waiting proposal came from, so they all go into ONE new bubble at the end. A proposal already on the
+    // screen is skipped so it never appears twice. A failed check keeps the history and shows a message.
+    func showWaitingProposals() async {
+        do {
+            let waiting = try await actionsService.listWaitingProposals(accessToken: accessToken)
+            let idsAlreadyShown = Set(messages.flatMap(\.proposals).map(\.id))
+            let notShownYet = waiting.filter { !idsAlreadyShown.contains($0.id) }
+            guard !notShownYet.isEmpty else { return }
+            messages.append(ChatMessage(sender: .assistant, text: "You still have changes waiting for your approval. Nothing is done until you approve.", proposals: notShownYet))
+        } catch ServerError.unauthorized {
+            onLoginExpired()
+        } catch {
+            state = .failed(message: "Could not check for changes waiting for your approval")
+        }
+    }
+    
     // Only a proposal still waiting, and not already being sent, can be decided
     private func canDecide(_ proposal: Proposal) -> Bool {
         proposal.status == .proposed && !proposalIdsBeingDecided.contains(proposal.id)

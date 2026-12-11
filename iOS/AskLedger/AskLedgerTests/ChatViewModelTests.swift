@@ -41,6 +41,8 @@ private final class FakeFeedbackService: FeedbackService {
 // proposal (or the error) the test chose. A class so the test can read the counts afterwards.
 private final class FakeActionsService: ActionsService {
     var outcome: Result<Proposal, Error>
+    var waitingProposals: [AskLedger.Proposal] = []
+    var listError: Error? = nil
     private(set) var approvalCount = 0
     private(set) var rejectionCount = 0
     
@@ -48,7 +50,10 @@ private final class FakeActionsService: ActionsService {
         self.outcome = outcome
     }
     
-    func listWaitingProposals(accessToken: String) async throws -> [AskLedger.Proposal] { [] }
+    func listWaitingProposals(accessToken: String) async throws -> [AskLedger.Proposal] {
+        if let listError { throw listError }
+        return waitingProposals
+    }
     
     func approveProposal(_ proposal: AskLedger.Proposal, accessToken: String) async throws -> AskLedger.Proposal {
         approvalCount += 1
@@ -395,7 +400,68 @@ struct ChatViewModelTests {
         #expect(actions.rejectionCount == 0)
         #expect(try shownProposal(in: viewModel).status == .executed)
     }
-
+    
+    // MARK: Waiting proposals on launch
+    
+    @Test func waitingProposalsAppearInOneBubbleAtTheEnd() async throws {
+        let actions = FakeActionsService(outcome: .failure(ServerError.notReachable))
+        actions.waitingProposals = [try makeProposal(status: "proposed")]
+        let viewModel = makeViewModel(actionsService: actions)
+        await viewModel.showWaitingProposals()
+        let bubble = try #require(viewModel.messages.last)
+        #expect(viewModel.messages.count == 1)
+        #expect(bubble.sender == .assistant)
+        #expect(bubble.proposals.map(\.id) == ["a1"])
+    }
+    
+    @Test func waitingProposalsComeAfterEarlierMessages() async throws {
+        let earlier = [ChatMessage(sender: .customer, text: "hi"), ChatMessage(sender: .assistant, text: "hello")]
+        let actions = FakeActionsService(outcome: .failure(ServerError.notReachable))
+        actions.waitingProposals = [try makeProposal(status: "proposed")]
+        let viewModel = makeViewModel(historyBySessionId:["the-id": earlier], sessionStore: FakeSessionStore(sessionId: "the-id"), actionsService: actions)
+        await viewModel.loadHistory()
+        await viewModel.showWaitingProposals()
+        #expect(viewModel.messages.count == 3)
+        #expect(Array(viewModel.messages.map(\.text).prefix(2)) == ["hi", "hello"])
+        #expect(viewModel.messages.last?.proposals.map(\.id) == ["a1"])
+    }
+    
+    @Test func proposalAlreadyShownOnTheScreenIsNotShownAgain() async throws {
+        let actions = FakeActionsService(outcome: .failure(ServerError.notReachable))
+        actions.waitingProposals = [try makeProposal(status: "proposed")]
+        let (viewModel, _) = try await makeViewModelShowingProposal(afterwards: .failure(ServerError.notReachable), actions: actions)
+        let messages = viewModel.messages
+        await viewModel.showWaitingProposals()
+        #expect(viewModel.messages.count == messages.count)
+    }
+    
+    @Test func nothingWaitingAddsNoBubble() async throws {
+        let viewModel = makeViewModel()
+        await viewModel.showWaitingProposals()
+        #expect(viewModel.messages.isEmpty)
+    }
+    
+    // If the check fails, the earlier messages stay on screen and the customer is told about the problem
+    @Test func failedCheckForWaitingProposalsKeepsTheHistory() async {
+        let earlier = [ChatMessage(sender: .customer, text: "hi"), ChatMessage(sender: .assistant, text: "hello")]
+        let actions = FakeActionsService(outcome: .failure(ServerError.notReachable))
+        actions.listError = ServerError.notReachable
+        let viewModel = makeViewModel(historyBySessionId: ["the-id": earlier], sessionStore: FakeSessionStore(sessionId: "the-id"), actionsService: actions)
+        await viewModel.loadHistory()
+        await viewModel.showWaitingProposals()
+        #expect(viewModel.messages.map(\.text) == ["hi", "hello"])
+        #expect(viewModel.state == .failed(message: "Could not check for changes waiting for your approval"))
+    }
+    
+    @Test func expiredLoginWhileCheckingWaitingProposalsSendsTheCustomerToLogin() async {
+        let loginExpired = LoginExpiredCounter()
+        let actions = FakeActionsService(outcome: .failure(ServerError.notReachable))
+        actions.listError = ServerError.unauthorized
+        let viewModel = makeViewModel(actionsService: actions, loginExpired: loginExpired)
+        await viewModel.showWaitingProposals()
+        #expect(loginExpired.count == 1)
+    }
 }
+
 
 
