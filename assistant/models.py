@@ -115,3 +115,36 @@ class HelpPassage(SQLModel, table=True):
         ),
     )
 
+
+# One row per customer message answered: the summary of the turn. Its timed steps are in StoredSpan.
+# Never holds the customer's words or an answer: see tracing.py.
+class StoredTurnTrace(SQLModel, table=True):
+    __tablename__ = "turn_traces"
+
+    # The same id the app receives in the "done" event
+    trace_id: str = Field(primary_key=True)
+    session_id: str = Field(index=True)
+    # A hash, not the real customer id
+    customer_id_hash: str = Field(index=True)
+    # The router's group words joined by commas, e.g. "account,help"
+    route: str
+    total_ms: int
+    # "answered", "stopped_by_guard" or "error"
+    outcome: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
+# One timed step of a turn: the router, a tool, the model call, the answer guard
+class StoredSpan(SQLModel, table=True):
+    __tablename__ = "trace_spans"
+
+    id: int | None = Field(default=None, primary_key=True)
+    trace_id: str = Field(foreign_key="turn_traces.trace_id", index=True)
+    # Indexed because the summary groups by it: "how long does tool:get_accounts take?"
+    name: str = Field(index=True)
+    started_at_ms: int
+    duration_ms: int
+    # Small facts as JSON text, like sources_json on Message
+    attributes_json: str = "{}"
+    
+
