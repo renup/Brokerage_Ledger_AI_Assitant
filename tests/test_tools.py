@@ -234,3 +234,56 @@ def test_eligibility_check_rejects_bad_arguments_before_calling_ledger_core():
     for bad in ('{"amount": 0}', '{"amount": -5}', '{}', '{"amount": 5, "account_type": "crypto"}', '{"amount": 5, "customer_id": 2}'):
         assert "error" in run(ledger, "check_withdrawal_eligibility", bad)
     assert ledger.calls == []
+
+
+# The account comes from what the customer wrote, worked out in code: the model may not pick or skip it
+@pytest.mark.parametrize("words, expected_account_type", [
+    ("can I take out 5000 from my Roth IRA", "roth_ira"),
+    ("Can I take out 5000 from my TRADITIONAL ira", "traditional_ira"),
+    ("can I take out 5000 from my taxable account", "individual"),
+    # No account named: check all of them
+    ("can I take out 5000", None),
+    # "IRA" alone could mean either kind
+    ("can I take out 5000 from my IRA", None),
+    # Two kinds in one message: no single account is meant
+    ("can I take out 5000 from my Roth or my traditional IRA", None),
+    # The newest message that names an account wins
+    ("what is in my traditional IRA\ncan I take out 5000 from my Roth IRA", "roth_ira"),
+    # A newer message without an account keeps the topic the customer was on
+    ("can I take out 5000 from my Roth IRA\nwhat about 2000 instead", "roth_ira"),
+    # Part of a longer word is not an account name
+    ("can I take out 5000, my growth is slow", None),
+])
+def test_the_account_is_worked_out_from_the_customers_words(words, expected_account_type):
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words=words)
+    asyncio.run(registry.execute(context, "check_withdrawal_eligibility", '{"amount": 5000}'))
+    assert ledger.calls == [("withdrawal_eligibility", 5000, expected_account_type)]
+
+
+# The model leaving the account out, or naming a different one, changes nothing when the customer's words are known
+def test_the_model_cannot_override_the_account_the_customer_named():
+    ledger = FakeLedger()
+    context = ToolContext(ledger, customer_words="can I take out 5000 from my Roth IRA")
+    asyncio.run(registry.execute(context, "check_withdrawal_eligibility", '{"amount": 5000, "account_type": "individual"}'))
+    assert ledger.calls == [("withdrawal_eligibility", 5000, "roth_ira")]
+
+
+# ledger-core answers [] when the customer has no account of the kind asked about. The tool must say so in words,
+# or the model reads the empty list as "nothing to report" and invents an answer.
+class LedgerWithNoMatchingAccount(FakeLedger):
+    async def _answer(self, name, *args):
+        self.calls.append((name, *args))
+        return []
+
+
+def test_no_matching_account_is_reported_in_words_not_as_an_empty_list():
+    context = ToolContext(LedgerWithNoMatchingAccount(), customer_words="can I take out 5000 from my Roth IRA")
+    result = json.loads(asyncio.run(registry.execute(context, "check_withdrawal_eligibility", '{"amount": 5000}')))
+    assert "no roth ira account" in json.dumps(result).lower()
+
+
+def test_no_accounts_at_all_is_reported_without_naming_a_kind():
+    context = ToolContext(LedgerWithNoMatchingAccount(), customer_words="can I take out 5000")
+    result = json.loads(asyncio.run(registry.execute(context, "check_withdrawal_eligibility", '{"amount": 5000}')))
+    assert "no matching account" in json.dumps(result).lower()
