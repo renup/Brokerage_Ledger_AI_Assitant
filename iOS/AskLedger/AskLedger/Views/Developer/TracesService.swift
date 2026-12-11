@@ -4,6 +4,9 @@ import Foundation
 protocol TracesService {
     // This customer's recent turns, newest first (GET /traces)
     func listRecentTurns(accessToken: String) async throws -> [RecentTurn]
+
+    // One turn with its steps (GET /traces/{trace_id})
+    func loadTurn(traceId: String, accessToken: String) async throws -> TurnDetail
 }
 
 struct DefaultTracesService: TracesService {
@@ -18,5 +21,10 @@ struct DefaultTracesService: TracesService {
     func listRecentTurns(accessToken: String) async throws -> [RecentTurn] {
         let request = URLRequest.authorizedGet(to: baseURL.appending(path: "traces"), bearerToken: accessToken)
         return try await client.send(request).decoded(as: [RecentTurn].self)
+    }
+    
+    func loadTurn(traceId: String, accessToken: String) async throws -> TurnDetail {
+        let request = URLRequest.authorizedGet(to: baseURL.appending(path: "traces/\(traceId)"), bearerToken: accessToken)
+        return try await client.send(request).decoded(as: TurnDetail.self)
     }
 }
