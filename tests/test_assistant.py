@@ -310,3 +310,66 @@ def test_a_trace_that_cannot_be_saved_never_stops_the_answer(client_as, monkeypa
     events = parse_sse(chat(client).text)
     assert [e for e, _ in events] == ["token", "done"]
     assert [m["role"] for m in client.get("/sessions/s1").json()] == ["user", "assistant"]
+
+
+# ---- reading the traces back ----
+
+
+# Saves a turn with steps directly, owned by the customer the test names (the same hash the endpoints compute)
+def save_turn_for(user, trace_id, created_at, steps=()):
+    from assistant.auth import customer_hash
+    with Session(engine) as db:
+        db.add(StoredTurnTrace(trace_id=trace_id, session_id="s1", customer_id_hash=customer_hash(user["id"]),
+                               route="account", total_ms=1000, outcome="answered", created_at=created_at))
+        db.flush()
+        for name, started, duration in steps:
+            db.add(StoredSpan(trace_id=trace_id, name=name, started_at_ms=started, duration_ms=duration, attributes_json='{"error": false}'))
+        db.commit()
+
+
+def test_recent_turns_come_newest_first_and_only_the_callers_own(client_as):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    save_turn_for(MAYA, "old", now - timedelta(minutes=5))
+    save_turn_for(MAYA, "new", now)
+    save_turn_for(RENU, "renus", now)
+    turns = client_as(MAYA).get("/traces").json()
+    assert [t["trace_id"] for t in turns] == ["new", "old"]
+    assert set(turns[0]) == {"trace_id", "session_id", "route", "outcome", "total_ms", "created_at"}
+
+
+def test_the_limit_caps_how_many_turns_come_back_and_bad_limits_are_refused(client_as):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    for i in range(3):
+        save_turn_for(MAYA, f"t{i}", now - timedelta(minutes=i))
+    client = client_as(MAYA)
+    assert len(client.get("/traces?limit=2").json()) == 2
+    assert client.get("/traces?limit=0").status_code == 422
+    assert client.get("/traces?limit=101").status_code == 422
+
+
+def test_one_turn_comes_with_its_steps_in_the_order_they_started(client_as):
+    from datetime import datetime, timezone
+    save_turn_for(MAYA, "t1", datetime.now(timezone.utc), steps=[("tool:get_accounts", 300, 20), ("route", 0, 250), ("first_word", 0, 900)])
+    turn = client_as(MAYA).get("/traces/t1").json()
+    assert [s["name"] for s in turn["steps"]][-1] == "tool:get_accounts"
+    assert {s["name"] for s in turn["steps"]} == {"route", "first_word", "tool:get_accounts"}
+    assert turn["steps"][-1]["attributes"] == {"error": False}
+    assert turn["outcome"] == "answered"
+
+
+# Someone else's turn and a turn that does not exist look exactly the same
+def test_another_customers_turn_is_a_404_just_like_a_missing_one(client_as):
+    from datetime import datetime, timezone
+    save_turn_for(MAYA, "mayas", datetime.now(timezone.utc))
+    renu = client_as(RENU)
+    assert renu.get("/traces/mayas").status_code == 404
+    assert renu.get("/traces/does-not-exist").status_code == 404
+    assert renu.get("/traces/mayas").json() == renu.get("/traces/does-not-exist").json()
+
+
+def test_traces_need_a_login():
+    client = TestClient(assistant_app)
+    assert client.get("/traces").status_code == 401
+    assert client.get("/traces/anything").status_code == 401
