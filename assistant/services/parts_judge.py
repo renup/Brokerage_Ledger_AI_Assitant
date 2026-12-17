@@ -30,7 +30,7 @@ async def parts_are_separate_requests(parts: list[str]) -> bool:
         {"role": "user", "content": numbered_parts(parts)},
     ]
     try:
-        answer = "".join([piece async for piece in llm.stream_turn(messages) if isinstance(piece, str)])
+        answer = "".join([piece async for piece in llm.stream_turn(messages, purpose="parts_judge") if isinstance(piece, str)])
     except Exception:
         logger.exception("Judging the parts failed; treating the message as one request")
         return False

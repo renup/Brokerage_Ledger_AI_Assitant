@@ -10,7 +10,7 @@ PARTS = ["what is my balance", "how long do bank transfers take?"]
 def model_that_says(monkeypatch, words: str):
     asked = []
 
-    async def model(messages, tools=None):
+    async def model(messages, tools=None, purpose=None):
         asked.append(messages)
         yield words
 
@@ -55,7 +55,7 @@ def test_an_answer_that_says_both_means_one_request(monkeypatch):
 
 
 def test_a_model_that_breaks_means_one_request(monkeypatch):
-    async def model(messages, tools=None):
+    async def model(messages, tools=None, purpose=None):
         raise RuntimeError("the model is down")
         yield ""
 

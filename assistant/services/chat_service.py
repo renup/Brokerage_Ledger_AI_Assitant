@@ -19,7 +19,6 @@ from assistant.repositories.messages import MessageRepository
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.traces import TraceRepository
 from assistant.services.trace_rows import rows_for_saving
-from assistant.services.tracing import TurnTrace
 from assistant.repositories.audit import AuditRepository
 from assistant.schemas import ProposalOut
 from assistant.services.agent import ToolRound, ToolStarted
@@ -29,6 +28,7 @@ from assistant.services.history import trim_to_budget
 from assistant.sse import sse
 from assistant.services.tool_router import ToolRouter
 from assistant.services.routed_parts import route_message_as_one_request, split_and_route_message
+from assistant.services.tracing import TurnTrace, current_turn
 from assistant.clients.embeddings import embed_texts_for_search
 from assistant.repositories.help_passages import HelpPassageRepository
 from assistant.services.help_center_service import HelpCenterService
@@ -116,6 +116,8 @@ class ChatService:
         message_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
         trace = TurnTrace(trace_id, self.tracer)
+        # Model calls made while handling this message record themselves into this trace
+        current_turn.set(trace)
         outcome = "answered"
         route = ""
 

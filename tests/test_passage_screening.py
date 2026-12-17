@@ -18,7 +18,7 @@ def passage(text, heading="How it works"):
 
 # Makes the model answer with this exact text, and records what it was asked
 def model_says(monkeypatch, reply, asked=None):
-    async def fake_turn(messages, tools=None):
+    async def fake_turn(messages, tools=None, purpose=None):
         if asked is not None:
             asked.append(messages)
         yield reply
@@ -81,7 +81,7 @@ def test_the_model_sees_the_heading_and_text_with_its_instructions(monkeypatch):
 
 
 def test_a_model_error_stops_screening_so_nothing_is_stored_unchecked(monkeypatch):
-    async def broken_turn(messages, tools=None):
+    async def broken_turn(messages, tools=None, purpose=None):
         raise ConnectionError("ollama is down")
         yield
 
@@ -102,7 +102,7 @@ def test_a_passage_the_rules_stop_is_never_shown_to_the_model(monkeypatch):
 def test_screening_keeps_clean_passages_and_sets_aside_the_ones_the_model_stops(monkeypatch):
     answers = iter(["no", "yes"])
 
-    async def fake_turn(messages, tools=None):
+    async def fake_turn(messages, tools=None, purpose=None):
         yield next(answers)
 
     monkeypatch.setattr(llm, "stream_turn", fake_turn)

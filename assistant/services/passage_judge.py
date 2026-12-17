@@ -48,7 +48,7 @@ async def keep_only_passages_that_answer(question: str, passages: list[FoundPass
         {"role": "user", "content": question_and_numbered_passages(question, texts)},
     ]
     try:
-        answer = "".join([piece async for piece in llm.stream_turn(messages) if isinstance(piece, str)])
+        answer = "".join([piece async for piece in llm.stream_turn(messages, purpose="passage_judge") if isinstance(piece, str)])
     except Exception:
         logger.exception("Passage judging failed; keeping every nearby passage")
         return passages

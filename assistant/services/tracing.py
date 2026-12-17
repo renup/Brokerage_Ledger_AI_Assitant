@@ -1,5 +1,6 @@
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from opentelemetry.trace import NoOpTracer, StatusCode, Tracer, set_span_in_context
@@ -75,3 +76,8 @@ class TurnTrace:
     def _keep_for_our_tables(self, name: str, started_ns: int, duration_ms: int, attributes: dict) -> None:
         started_at_ms = round((started_ns - self._turn_started_ns) / 1_000_000)
         self.spans.append(Span(name, started_at_ms, duration_ms, attributes))
+
+
+# The trace of the turn being handled right now; None outside a chat turn (evals, start-up practice).
+# A ContextVar holds a separate value for each request, so customers never share one.
+current_turn: ContextVar[TurnTrace | None] = ContextVar("current_turn", default=None)

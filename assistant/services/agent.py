@@ -87,7 +87,7 @@ async def run_agent(
             # Roth IRA?"), so the model is not asked: it just receives the results and writes the answer
             tool_calls = list(required_calls)
         else:
-            async for item in llm.stream_turn(conversation, tools):
+            async for item in llm.stream_turn(conversation, tools, purpose="tools_or_answer"):
                 if isinstance(item, str):
                     yield Token(item)
                 else:

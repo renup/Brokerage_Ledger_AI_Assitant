@@ -32,7 +32,7 @@ class FakeRegistry:
 def fake_model(monkeypatch, turns):
     calls = []
 
-    async def fake_stream_turn(messages, tools=None):
+    async def fake_stream_turn(messages, tools=None, purpose=None):
         calls.append((list(messages), tools))
         for item in turns[min(len(calls) - 1, len(turns) - 1)]:
             yield item

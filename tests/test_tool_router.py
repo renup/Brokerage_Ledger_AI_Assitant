@@ -59,7 +59,7 @@ def test_the_router_sees_only_the_last_few_spoken_messages():
 
 
 def fake_router_model(monkeypatch, answer=None, error=None):
-    async def fake_stream(messages, tools=None):
+    async def fake_stream(messages, tools=None, purpose=None):
         if error:
             raise error
         yield answer
@@ -102,7 +102,7 @@ def empty_tables():
 def test_the_chat_offers_the_main_model_only_the_routed_tools(monkeypatch):
     offered = []
 
-    async def routed_model(messages, tools=None):
+    async def routed_model(messages, tools=None, purpose=None):
         # The routing question offers no tools; the main call is the one that does (or may)
         if "You route a customer's message" in messages[0]["content"]:
             yield "reference"

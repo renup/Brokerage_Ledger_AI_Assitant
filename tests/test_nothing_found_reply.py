@@ -38,7 +38,7 @@ def test_only_a_search_that_found_nothing_counts_as_found_nothing():
 def run_help_question(passages: list[dict], groups, monkeypatch) -> tuple[str, int]:
     asked = []
 
-    async def fake_model(messages, tools=None):
+    async def fake_model(messages, tools=None, purpose=None):
         asked.append(messages)
         yield "The model's own answer."
 

@@ -1,10 +1,12 @@
 import json
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import httpx
 
 from assistant.config import settings
+from assistant.services.tracing import current_turn
 
 
 # One tool the model asked us to run. "arguments" is the JSON text the model wrote.
@@ -41,7 +43,7 @@ def tool_result_message(call_id: str, content: str) -> dict:
 # "messages" is the conversation as a list of {"role": ..., "content": ...} dicts (as in the
 # tokenizer notebook). "tools" is the list of tool definitions the model may use; leave it out
 # and the model can only answer in words.
-async def stream_turn(messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[str | ToolCall]:
+async def stream_turn(messages: list[dict], tools: list[dict] | None = None, purpose: str = "other") -> AsyncIterator[str | ToolCall]:
     # The request body in the OpenAI-style format that Ollama understands
     payload = {
         "model": settings.llm_model,
@@ -51,6 +53,8 @@ async def stream_turn(messages: list[dict], tools: list[dict] | None = None) -> 
         "max_tokens": settings.llm_max_tokens,
         # Ask the server to send the reply in pieces as they are generated
         "stream": True,
+        # Ask for the token counts in one extra chunk at the end
+        "stream_options": {"include_usage": True},
     }
     # Only offer tools when we pass some. Leaving the key out means "answer in words only".
     if tools:
@@ -59,32 +63,50 @@ async def stream_turn(messages: list[dict], tools: list[dict] | None = None) -> 
     # OpenAI-style APIs expect the key in this header. Ollama ignores the value.
     headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
 
-    # Timeout: wait up to 10s to connect, but up to 120s for data, because the first
-    # token can be slow while the model loads into memory.
-    async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=120.0)) as client:
-        # client.stream keeps the connection open and lets us read the body as it arrives
-        async with client.stream(
-            "POST", f"{settings.llm_base_url}/chat/completions", json=payload, headers=headers
-        ) as response:
-            # Turn an HTTP error (model not found, server error) into an exception
-            response.raise_for_status()
-            # The reply is SSE: one "data: {...}" line per piece
-            async for line in response.aiter_lines():
-                # Skip blank separator lines
-                if not line.startswith("data: "):
-                    continue
-                data = line[len("data: "):]
-                # The server sends "data: [DONE]" as its final line
-                if data == "[DONE]":
-                    break
-                # Each chunk holds a small "delta": the next bit of text and/or tool calls
-                delta = json.loads(data)["choices"][0]["delta"]
-                # Some chunks (the first, the last) carry no text, so skip them
-                if delta.get("content"):
-                    yield delta["content"]
-                # Ollama sends each tool call complete in one chunk. (Some other providers
-                # stream the arguments in fragments; we would need to stitch those together.)
-                for call in delta.get("tool_calls") or []:
-                    function = call["function"]
-                    yield ToolCall(id=call["id"], name=function["name"], arguments=function["arguments"])
+    # Time this call as a step of the current turn. Outside a chat turn there is no trace, and "facts" is a throwaway.
+    trace = current_turn.get()
+    step = trace.timed_step(f"model:{purpose}") if trace else nullcontext({})
+    with step as facts:
+        # "gen_ai." names are OpenTelemetry's standard names for model calls; "app." ones are our own
+        facts["gen_ai.request.model"] = settings.llm_model
+        # Timeout: wait up to 10s to connect, but up to 120s for data, because the first
+        # token can be slow while the model loads into memory.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=120.0)) as client:
+            # client.stream keeps the connection open and lets us read the body as it arrives
+            async with client.stream(
+                "POST", f"{settings.llm_base_url}/chat/completions", json=payload, headers=headers
+            ) as response:
+                # Turn an HTTP error (model not found, server error) into an exception
+                response.raise_for_status()
+                # The reply is SSE: one "data: {...}" line per piece
+                async for line in response.aiter_lines():
+                    # Skip blank separator lines
+                    if not line.startswith("data: "):
+                        continue
+                    data = line[len("data: "):]
+                    # The server sends "data: [DONE]" as its final line
+                    if data == "[DONE]":
+                        break
+                    # Each chunk holds a small "delta": the next bit of text and/or tool calls
+                    chunk = json.loads(data)
+                    # The counts arrive once, near the end
+                    if chunk.get("usage"):
+                        facts["gen_ai.usage.input_tokens"] = chunk["usage"]["prompt_tokens"]
+                        facts["gen_ai.usage.output_tokens"] = chunk["usage"]["completion_tokens"]
+                        # Prompt tokens the model reused instead of reading again
+                        facts["app.cached_input_tokens"] = (chunk["usage"].get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+                        # Only Ollama sends this: milliseconds spent reading the prompt
+                        facts["app.prompt_read_ms"] = round((chunk.get("timings") or {}).get("prompt_ms", 0))
+                    # The counts chunk has no choices, so there is no text in it
+                    if not chunk["choices"]:
+                        continue
+                    delta = chunk["choices"][0]["delta"]
+                    # Some chunks (the first, the last) carry no text, so skip them
+                    if delta.get("content"):
+                        yield delta["content"]
+                    # Ollama sends each tool call complete in one chunk. (Some other providers
+                    # stream the arguments in fragments; we would need to stitch those together.)
+                    for call in delta.get("tool_calls") or []:
+                        function = call["function"]
+                        yield ToolCall(id=call["id"], name=function["name"], arguments=function["arguments"])
 

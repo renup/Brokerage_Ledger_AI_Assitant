@@ -29,7 +29,7 @@ def chat(monkeypatch, message, splitting_on):
     monkeypatch.setattr(ChatService, "_help_search_function_for_tools", lambda self, article_names: finds_nothing)
     questions_the_model_saw = []
 
-    async def model(messages, tools=None):
+    async def model(messages, tools=None, purpose=None):
         questions_the_model_saw.append(messages[-1]["content"])
         yield "Your balance is in the app."
 

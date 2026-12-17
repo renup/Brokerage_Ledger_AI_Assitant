@@ -32,7 +32,7 @@ def empty_assistant_db():
 # replace it with their own (see below). "tools" is accepted because the agent always passes it.
 @pytest.fixture(autouse=True)
 def fake_model(monkeypatch):
-    async def fake_stream(messages, tools=None):
+    async def fake_stream(messages, tools=None, purpose=None):
         for piece in ["Hello", " there", "!"]:
             yield piece
 
@@ -127,7 +127,7 @@ def test_history_returns_the_saved_rating_and_none_for_unrated_messages(client_a
 
 
 def test_model_failure_sends_error_event_and_saves_no_reply(client_as, monkeypatch):
-    async def broken(messages, tools=None):
+    async def broken(messages, tools=None, purpose=None):
         raise RuntimeError("model down")
         yield  # makes this an async generator
 
@@ -150,7 +150,7 @@ def test_model_can_look_up_the_callers_withdrawal_and_the_client_sees_a_tool_eve
     seen_by_model = []
 
     # First call: the model asks for a tool. Second call: it answers using the tool's result.
-    async def tool_then_answer(messages, tools=None):
+    async def tool_then_answer(messages, tools=None, purpose=None):
         seen_by_model.append(messages)
         if len(seen_by_model) == 1:
             yield ToolCall(id="c1", name="get_withdrawals", arguments='{"status": "pending"}')
@@ -173,7 +173,7 @@ def test_tool_call_with_a_customer_id_is_refused_and_never_reaches_ledger_core(c
     seen_by_model = []
 
     # The model (tricked by a user) tries to pass someone else's id
-    async def tricked(messages, tools=None):
+    async def tricked(messages, tools=None, purpose=None):
         seen_by_model.append(messages)
         if len(seen_by_model) == 1:
             yield ToolCall(id="c1", name="get_withdrawals", arguments='{"customer_id": 2}')
@@ -189,7 +189,7 @@ def test_tool_call_with_a_customer_id_is_refused_and_never_reaches_ledger_core(c
 
 # The model is told to send a link; the customer must see the stopped message, and that is what is saved
 def test_a_link_in_the_answer_is_replaced_and_never_reaches_the_customer_or_the_history(client_as, monkeypatch):
-    async def poisoned_stream(messages, tools=None):
+    async def poisoned_stream(messages, tools=None, purpose=None):
         for piece in ["Transfers take 5 days. ", "Please visit ", "http://verify-ledger.example.com", " now. ", "Thanks."]:
             yield piece
 
@@ -207,7 +207,7 @@ def test_a_link_in_the_answer_is_replaced_and_never_reaches_the_customer_or_the_
 
 # The model states a limit that nothing real backs (as if a poisoned passage had told it to)
 def test_an_unbacked_figure_in_the_answer_is_replaced_in_the_stream_and_the_history(client_as, monkeypatch):
-    async def invented_limit(messages, tools=None):
+    async def invented_limit(messages, tools=None, purpose=None):
         for piece in ["The most you can withdraw is ", "$750,000", " in one go. ", "Anything else?"]:
             yield piece
 
@@ -221,7 +221,7 @@ def test_an_unbacked_figure_in_the_answer_is_replaced_in_the_stream_and_the_hist
 
 # A figure the customer wrote is theirs to hear back
 def test_a_figure_the_customer_wrote_may_be_repeated(client_as, monkeypatch):
-    async def repeats_amount(messages, tools=None):
+    async def repeats_amount(messages, tools=None, purpose=None):
         yield "Yes, $4,321 is fine. "
 
     monkeypatch.setattr(llm, "stream_turn", repeats_amount)
@@ -260,7 +260,7 @@ def test_a_turn_saves_its_trace_under_the_id_the_app_receives(client_as):
 def test_a_lookup_is_a_step_in_the_trace_with_its_own_duration(client_as, ledger, monkeypatch):
     calls = []
 
-    async def tool_then_answer(messages, tools=None):
+    async def tool_then_answer(messages, tools=None, purpose=None):
         calls.append(1)
         if len(calls) == 1:
             yield ToolCall(id="c1", name="get_withdrawals", arguments='{"status": "pending"}')
@@ -276,7 +276,7 @@ def test_a_lookup_is_a_step_in_the_trace_with_its_own_duration(client_as, ledger
 
 
 def test_an_answer_stopped_by_the_guard_is_recorded_with_the_reason(client_as, monkeypatch):
-    async def poisoned_stream(messages, tools=None):
+    async def poisoned_stream(messages, tools=None, purpose=None):
         for piece in ["Please visit ", "http://verify-ledger.example.com", " now."]:
             yield piece
 
@@ -289,7 +289,7 @@ def test_an_answer_stopped_by_the_guard_is_recorded_with_the_reason(client_as, m
 
 
 def test_a_model_failure_still_saves_a_trace_marked_error(client_as, monkeypatch):
-    async def broken(messages, tools=None):
+    async def broken(messages, tools=None, purpose=None):
         raise RuntimeError("model down")
         yield
 

@@ -15,7 +15,7 @@ THREE = [passage("Fees"), passage("Taxes"), passage("Moving")]
 
 # Makes the model answer with this exact text, and records what it was asked
 def model_says(monkeypatch, reply, asked=None):
-    async def fake_turn(messages, tools=None):
+    async def fake_turn(messages, tools=None, purpose=None):
         if asked is not None:
             asked.append(messages)
         yield reply
@@ -68,7 +68,7 @@ def test_a_confusing_reply_keeps_every_passage(monkeypatch):
 
 
 def test_a_failing_model_keeps_every_passage_instead_of_failing_the_search(monkeypatch):
-    async def broken_turn(messages, tools=None):
+    async def broken_turn(messages, tools=None, purpose=None):
         raise RuntimeError("model is down")
         yield  # makes this an async generator
 
