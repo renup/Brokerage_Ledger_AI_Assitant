@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+@testable import AskLedger
+
+// Tests the two Developer mode view models against a fake TracesService.
+@MainActor
+struct DeveloperViewModelTests {
+    
+    // Answers with what the test sets, and counts the calls
+    private final class FakeTracesService: TracesService {
+        var turnsReply: Result<[RecentTurn], Error> = .success([])
+        var detailReply: Result<TurnDetail, Error> = .failure(ServerError.notReachable)
+        
+        func listRecentTurns(accessToken: String) async throws -> [RecentTurn] { try turnsReply.get() }
+        func loadTurn(traceId: String, accessToken: String) async throws -> TurnDetail { try detailReply.get() }
+    }
+    
+    private func turn(_ traceId: String, total: Int = 9000) throws -> RecentTurn {
+        let json = """
+        {"trace_id": "\(traceId)", "session_id": "s1", "route": "account", "outcome": "answered",
+         "total_ms": \(total), "created_at": "2026-12-11T19:28:41.734736Z"}
+        """
+        return try Data(json.utf8).decoded(as: RecentTurn.self)
+    }
+    
+    private func detail() throws -> TurnDetail {
+        let json = """
+        {"trace_id": "t1", "session_id": "s1", "route": "account", "outcome": "answered",
+         "total_ms": 10000, "created_at": "2026-12-11T19:28:41.734736Z",
+         "steps": [{"name": "route", "started_at_ms": 0, "duration_ms": 1000, "attributes": {}},
+                   {"name": "first_word", "started_at_ms": 0, "duration_ms": 5000, "attributes": {}}]}
+        """
+        return try Data(json.utf8).decoded(as: TurnDetail.self)
+    }
+    
+    private final class ExpiryCounter { var count = 0 }
+    
+    // ---- the list ----
+    
+    @Test func loadedTurnsAreShown() async throws {
+        let service = FakeTracesService()
+        service.turnsReply = .success([try turn("a"), try turn("b")])
+        let model = RecentTurnsViewModel(tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadRecentTurns()
+        #expect(model.turns.map(\.traceId) == ["a", "b"])
+        #expect(model.state == .succeeded)
+    }
+    
+    @Test func anEmptyListIsStillASuccess() async {
+        let model = RecentTurnsViewModel(tracesService: FakeTracesService(), accessToken: "t", onLoginExpired: {})
+        await model.loadRecentTurns()
+        #expect(model.turns.isEmpty)
+        #expect(model.state == .succeeded)
+    }
+    
+    @Test func aFailedReloadKeepsTheTurnsAlreadyShown() async throws {
+        let service = FakeTracesService()
+        service.turnsReply = .success([try turn("a")])
+        let model = RecentTurnsViewModel(tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadRecentTurns()
+        service.turnsReply = .failure(ServerError.notReachable)
+        await model.loadRecentTurns()
+        #expect(model.turns.map(\.traceId) == ["a"])
+        #expect(model.state == .failed(message: "Could not reach the assistant. Is it running on port 8001?"))
+    }
+    
+    @Test func anExpiredLoginSendsTheCustomerToLoginWithoutAnError() async {
+        let service = FakeTracesService()
+        service.turnsReply = .failure(ServerError.unauthorized)
+        let expiry = ExpiryCounter()
+        let model = RecentTurnsViewModel(tracesService: service, accessToken: "t", onLoginExpired: { expiry.count += 1 })
+        await model.loadRecentTurns()
+        #expect(expiry.count == 1)
+        #expect(model.state == .idle)
+    }
+    
+    @Test func anyOtherFailureShowsAGeneralMessage() async {
+        let service = FakeTracesService()
+        service.turnsReply = .failure(ServerError.unreadableReply)
+        let model = RecentTurnsViewModel(tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadRecentTurns()
+        #expect(model.state == .failed(message: "Could not load the recent turns"))
+    }
+    
+    // ---- one turn ----
+    
+    @Test func beforeLoadingThereIsNothingToDraw() {
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: FakeTracesService(), accessToken: "t", onLoginExpired: {})
+        #expect(model.detail == nil)
+        #expect(model.bars.isEmpty)
+        #expect(model.firstWordPosition == nil)
+    }
+    
+    @Test func aLoadedTurnGivesBarsAndAFirstWordMarker() async throws {
+        let service = FakeTracesService()
+        service.detailReply = .success(try detail())
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadTurn()
+        #expect(model.state == .succeeded)
+        #expect(model.bars.map(\.step.name) == ["route"])
+        #expect(model.bars[0].width == 0.1)
+        #expect(model.firstWordPosition == 0.5)
+    }
+    
+    @Test func aTurnThatCannotBeLoadedShowsAMessage() async {
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: FakeTracesService(), accessToken: "t", onLoginExpired: {})
+        await model.loadTurn()
+        #expect(model.detail == nil)
+        #expect(model.state == .failed(message: "Could not reach assistant. Is it running on port 8001?"))
+    }
+    
+    @Test func anExpiredLoginWhileOpeningATurnSendsTheCustomerToLogin() async {
+        let service = FakeTracesService()
+        service.detailReply = .failure(ServerError.unauthorized)
+        let expiry = ExpiryCounter()
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: service, accessToken: "t", onLoginExpired: { expiry.count += 1 })
+        await model.loadTurn()
+        #expect(expiry.count == 1)
+        #expect(model.state == .idle)
+    }
+}
