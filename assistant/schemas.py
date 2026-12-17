@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from pydantic import BaseModel
 
-from assistant.models import Message, AuditEntry, PendingAction
+from assistant.models import Message, AuditEntry, PendingAction, StoredSpan, StoredTurnTrace
 
 
 # What the caller sends to POST /chat (moved here from main.py)
@@ -98,3 +98,38 @@ class ActivityOut(BaseModel):
     @classmethod
     def from_entry(cls, e: AuditEntry) -> "ActivityOut":
         return cls(actor=e.actor, action=e.action, detail=e.detail, action_id=e.action_id, ts=e.ts)
+
+
+# One turn in the list of recent turns
+class TurnTraceOut(BaseModel):
+    trace_id: str
+    session_id: str
+    # The router's group words joined by commas, e.g. "account,help"
+    route: str
+    # answered, stopped_by_guard or error
+    outcome: str
+    total_ms: int
+    created_at: datetime
+
+    @classmethod
+    def from_turn(cls, t: StoredTurnTrace) -> "TurnTraceOut":
+        return cls(trace_id=t.trace_id, session_id=t.session_id, route=t.route, outcome=t.outcome, total_ms=t.total_ms, created_at=t.created_at)
+
+
+# One timed step of a turn
+class SpanOut(BaseModel):
+    name: str
+    started_at_ms: int
+    duration_ms: int
+    # Small facts about the step, e.g. {"error": false}
+    attributes: dict
+
+    @classmethod
+    def from_span(cls, s: StoredSpan) -> "SpanOut":
+        # The stored JSON text becomes a dict again
+        return cls(name=s.name, started_at_ms=s.started_at_ms, duration_ms=s.duration_ms, attributes=json.loads(s.attributes_json))
+
+
+# One turn with all its steps
+class TurnTraceDetailOut(TurnTraceOut):
+    steps: list[SpanOut]
