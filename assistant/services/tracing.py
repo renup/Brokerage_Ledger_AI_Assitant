@@ -2,8 +2,10 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from opentelemetry.trace import NoOpTracer, StatusCode, Tracer, set_span_in_context
 
-# One timed step of a turn: "route", "help_search", "tool:get_accounts", "model", "answer_guard"
+
+# One timed step of a turn ("route", "tool:get_accounts", "answer_guard"), as our own tables store it
 @dataclass
 class Span:
     name: str
@@ -14,39 +16,62 @@ class Span:
     attributes: dict = field(default_factory=dict)
 
 
-# Collects the timed steps of ONE customer message. Built fresh for each turn, so nothing is shared between customers.
+# Collects the timed steps of ONE customer message, twice over: as OpenTelemetry spans (for tools such as
+# Langfuse) and in self.spans (for our own tables). Built fresh for each turn, so nothing is shared between customers.
 class TurnTrace:
-    def __init__(self, trace_id: str):
+    # The tracer is passed in, never global. The default does nothing, so evals and tests need no setup.
+    def __init__(self, trace_id: str, tracer: Tracer = NoOpTracer()):
         self.trace_id = trace_id
         self.spans: list[Span] = []
-        self._turn_started = time.perf_counter()
+        self._tracer = tracer
+        # OpenTelemetry counts time in nanoseconds
+        self._turn_started_ns = time.time_ns()
+        # The parent span that covers the whole turn
+        self._turn_span = tracer.start_span("turn", start_time=self._turn_started_ns)
+        # Our trace id, so a trace seen in another tool can be matched to our row
+        self._turn_span.set_attribute("app.trace_id", trace_id)
+        # Every step is started "inside" this context, which makes it a child of the turn span
+        self._inside_turn = set_span_in_context(self._turn_span)
 
     # Adds a step that was timed somewhere else (each tool times itself inside the agent loop). It is placed
-    # so that it ends now.
+    # so that it ends now, but never before the turn started.
     def add_step_that_ended(self, name: str, duration_ms: int, **attributes) -> None:
-        ended_at_ms = self.total_ms()
-        self.spans.append(Span(name, max(0, ended_at_ms - duration_ms), duration_ms, dict(attributes)))
+        ended_ns = time.time_ns()
+        started_ns = max(self._turn_started_ns, ended_ns - duration_ms * 1_000_000)
+        step = self._tracer.start_span(name, context=self._inside_turn, start_time=started_ns, attributes=attributes)
+        step.end(end_time=ended_ns)
+        self._keep_for_our_tables(name, started_ns, duration_ms, dict(attributes))
 
-    # Times the steps inside a "with" block. The block gets a dict it can add facts to as it learns them
-    # (for example how many passages the search kept). A step that raises is still recorded, marked error=True.
+    # Times the steps inside a "with" block. The block gets a dict it can add facts to as it learns them.
+    # A step that raises is still recorded, marked error=True.
     @contextmanager
     def timed_step(self, name: str, **attributes):
-        step_started = time.perf_counter()
+        started_ns = time.time_ns()
+        step = self._tracer.start_span(name, context=self._inside_turn, start_time=started_ns)
         facts = dict(attributes)
         try:
             yield facts
         except Exception:
             facts["error"] = True
+            # Only the fact that it failed: an error message could hold the customer's words
+            step.set_status(StatusCode.ERROR)
             raise
         finally:
-            step_ended = time.perf_counter()
-            self.spans.append(Span(
-                name=name,
-                started_at_ms=round((step_started - self._turn_started) * 1000),
-                duration_ms=round((step_ended - step_started) * 1000),
-                attributes=facts,
-            ))
+            ended_ns = time.time_ns()
+            # Set at the end, so facts learned during the step are included
+            step.set_attributes(facts)
+            step.end(end_time=ended_ns)
+            self._keep_for_our_tables(name, started_ns, round((ended_ns - started_ns) / 1_000_000), facts)
+
+    # Closes the turn span. Called once, when the trace is saved.
+    def end_turn(self) -> None:
+        self._turn_span.end()
 
     # The whole turn so far, in milliseconds
     def total_ms(self) -> int:
-        return round((time.perf_counter() - self._turn_started) * 1000)
+        return round((time.time_ns() - self._turn_started_ns) / 1_000_000)
+
+    # Records one finished step in the list that becomes database rows
+    def _keep_for_our_tables(self, name: str, started_ns: int, duration_ms: int, attributes: dict) -> None:
+        started_at_ms = round((started_ns - self._turn_started_ns) / 1_000_000)
+        self.spans.append(Span(name, started_at_ms, duration_ms, attributes))

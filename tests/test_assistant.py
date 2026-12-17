@@ -392,3 +392,26 @@ def test_traces_need_a_login():
     client = TestClient(assistant_app)
     assert client.get("/traces").status_code == 401
     assert client.get("/traces/anything").status_code == 401
+
+
+# The app's tracer really receives each turn: one "turn" span with the steps as its children, and no customer words
+def test_a_chat_turn_produces_opentelemetry_spans(client_as):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from assistant.dependencies import get_tracer
+
+    exported = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    client = client_as(MAYA)
+    assistant_app.dependency_overrides[get_tracer] = lambda: provider.get_tracer("test")
+    done = parse_sse(chat(client, message="a very private question").text)[-1][1]
+
+    spans = {s.name: s for s in exported.get_finished_spans()}
+    turn = spans["turn"]
+    assert turn.attributes["app.trace_id"] == done["trace_id"]
+    assert {"route", "first_word"} <= set(spans)
+    assert all(s.parent.span_id == turn.context.span_id for name, s in spans.items() if name != "turn")
+    assert "private" not in str([(s.name, dict(s.attributes)) for s in spans.values()])

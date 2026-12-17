@@ -9,6 +9,8 @@ from pathlib import Path
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
+from opentelemetry.trace import NoOpTracer, Tracer
+
 from assistant.config import settings
 from assistant.database import new_session
 from assistant.errors import NotFoundError
@@ -76,12 +78,15 @@ class ChatService:
         registry: ToolRegistry,
         router: ToolRouter,
         session_factory: Callable[[], Session] = new_session,
+        # Makes the OpenTelemetry spans of each turn. The default does nothing, so the evals need no setup.
+        tracer: Tracer = NoOpTracer(),
     ):
         self.repo = repo
         self.ledger = ledger
         self.registry = registry
         self.router = router
         self.session_factory = session_factory
+        self.tracer = tracer
 
     # Step 1 of a chat turn, run during the request: check the session is allowed, save the
     # customer's message, and build what the model will see (rules + trimmed history).
@@ -110,7 +115,7 @@ class ChatService:
     async def stream_reply(self, messages: list[dict], session_id: str, owner: str) -> AsyncIterator[str]:
         message_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
-        trace = TurnTrace(trace_id)
+        trace = TurnTrace(trace_id, self.tracer)
         outcome = "answered"
         route = ""
 
@@ -242,6 +247,8 @@ class ChatService:
     # Saved in its own session, like the reply. A trace that cannot be saved is logged and dropped:
     # it must never stop a customer getting an answer.
     def _save_trace(self, trace: TurnTrace, session_id: str, owner: str, route: str, outcome: str) -> None:
+        # Closes the turn span, even if saving the rows then fails
+        trace.end_turn()
         try:
             summary, spans = rows_for_saving(trace,session_id, owner, route, outcome)
             with self.session_factory() as db:
