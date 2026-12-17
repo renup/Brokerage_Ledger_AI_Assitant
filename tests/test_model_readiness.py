@@ -12,7 +12,7 @@ from assistant.services.model_readiness import (
 
 # Makes the model answer every call with this text, and records what it was asked
 def model_says(monkeypatch, reply, asked):
-    async def fake_turn(messages, tools=None):
+    async def fake_turn(messages, tools=None, purpose=None):
         asked.append(messages)
         yield reply
 
@@ -31,7 +31,7 @@ def test_the_practice_sends_the_router_prompt_and_the_judge_prompt_to_the_model(
 
 
 def test_a_model_that_fails_during_practice_does_not_raise(monkeypatch):
-    async def broken_turn(messages, tools=None):
+    async def broken_turn(messages, tools=None, purpose=None):
         raise RuntimeError("model down")
         yield
 
@@ -62,7 +62,7 @@ def test_models_are_loaded_first_and_then_practiced(monkeypatch):
 def test_the_answer_practice_uses_the_chat_rules_the_help_menu_and_a_search_result(monkeypatch):
     seen = {}
 
-    async def fake_turn(messages, tools=None):
+    async def fake_turn(messages, tools=None, purpose=None):
         seen["messages"], seen["tools"] = messages, tools
         yield "ok"
 
@@ -76,7 +76,7 @@ def test_the_answer_practice_uses_the_chat_rules_the_help_menu_and_a_search_resu
 
 
 def test_a_model_that_fails_while_practising_an_answer_does_not_raise(monkeypatch):
-    async def broken_turn(messages, tools=None):
+    async def broken_turn(messages, tools=None, purpose=None):
         raise RuntimeError("model down")
         yield
 

@@ -86,7 +86,7 @@ def test_chat_announces_the_proposal_with_an_approval_required_event(monkeypatch
     ledger = FakeLedger()
     calls = []
 
-    async def propose_then_answer(messages, tools=None):
+    async def propose_then_answer(messages, tools=None, purpose=None):
         calls.append(messages)
         if len(calls) == 1:
             yield ToolCall(id="c1", name="propose_retry_transfer", arguments='{"transfer_id": 7}')

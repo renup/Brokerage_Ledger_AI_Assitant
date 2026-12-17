@@ -2,6 +2,8 @@ from functools import lru_cache
 
 import httpx
 from fastapi import Depends, Request
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import Tracer
 from sqlmodel import Session
 
 from assistant.auth import get_bearer_token
@@ -55,13 +57,20 @@ def get_tool_router() -> ToolRouter:
     return ToolRouter()
 
 
+# One tracer for the whole app, built the first time it is needed. Its spans go nowhere until a destination is added.
+@lru_cache
+def get_tracer() -> Tracer:
+    return TracerProvider().get_tracer("assistant")
+
+
 def get_chat_service(
     repo: MessageRepository = Depends(get_message_repo),
     ledger: LedgerClient = Depends(get_ledger_client),
     registry: ToolRegistry = Depends(get_tool_registry),
     router: ToolRouter = Depends(get_tool_router),
+    tracer: Tracer = Depends(get_tracer),
 ) -> ChatService:
-    return ChatService(repo, ledger, registry, router)
+    return ChatService(repo, ledger, registry, router, tracer=tracer)
 
 
 # One ActionService per request: this request's database session, and a ledger client that

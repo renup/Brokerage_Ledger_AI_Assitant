@@ -207,7 +207,7 @@ class ToolRouter:
         ]
         try:
             # Reuses the one place we talk to the model; this call offers no tools, so it answers in words
-            answer = "".join([piece async for piece in llm.stream_turn(question) if isinstance(piece, str)])
+            answer = "".join([piece async for piece in llm.stream_turn(question, purpose="router") if isinstance(piece, str)])
         except Exception:
             # Routing is an optimisation. If it breaks, the customer still gets an answer.
             logger.exception("Tool routing failed; offering every tool")

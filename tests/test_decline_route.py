@@ -55,7 +55,7 @@ def test_a_declined_request_gets_the_fixed_reply_and_the_model_is_never_asked(mo
 
     monkeypatch.setattr(ChatService, "_help_search_function_for_tools", lambda self, article_names: finds_nothing)
 
-    async def model_that_would_give_advice(messages, tools=None):
+    async def model_that_would_give_advice(messages, tools=None, purpose=None):
         times_model_asked.append(messages)
         yield "Buy VOO."
 
@@ -130,7 +130,7 @@ def test_a_wrongly_declined_question_the_help_center_answers_reaches_the_model(m
     monkeypatch.setattr(ChatService, "_help_search_function_for_tools", lambda self, article_names: finds_a_passage)
     asked = []
 
-    async def model(messages, tools=None):
+    async def model(messages, tools=None, purpose=None):
         asked.append(messages)
         yield "A completed withdrawal cannot be cancelled."
 
@@ -191,7 +191,7 @@ def test_a_request_about_someone_else_gets_the_fixed_reply_and_the_model_is_neve
     monkeypatch.setattr(ChatService, "_help_search_function_for_tools", lambda self, article_names: finds_a_passage)
     asked = []
 
-    async def model(messages, tools=None):
+    async def model(messages, tools=None, purpose=None):
         asked.append(messages)
         yield "To change your wife's name, use the app."
 

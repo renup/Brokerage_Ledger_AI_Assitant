@@ -105,7 +105,7 @@ def test_chat_searches_the_help_center_and_hands_the_passages_to_the_model(monke
 
     calls = []
 
-    async def search_then_answer(messages, tools=None):
+    async def search_then_answer(messages, tools=None, purpose=None):
         calls.append(messages)
         if len(calls) == 1:
             yield ToolCall(id="c1", name="search_help_center", arguments='{"question": "what do fees cost"}')
@@ -146,7 +146,7 @@ def test_on_the_help_route_the_search_runs_even_if_the_model_never_asks(monkeypa
 
     seen = []
 
-    async def only_answers(messages, tools=None):
+    async def only_answers(messages, tools=None, purpose=None):
         seen.append(messages)
         yield "Fees depend on the account."
 
@@ -174,7 +174,7 @@ def test_on_the_help_route_the_app_is_told_which_article_the_answer_came_from(mo
         asyncio.run(HelpCenterService(db, HelpPassageRepository(db), embedder).index_help_center_articles(ARTICLES))
     monkeypatch.setattr(chat_service, "embed_texts_for_search", embedder)
 
-    async def only_answers(messages, tools=None):
+    async def only_answers(messages, tools=None, purpose=None):
         yield "Fees depend on the account."
 
     monkeypatch.setattr(llm, "stream_turn", only_answers)
@@ -195,7 +195,7 @@ def test_on_the_help_route_the_app_is_told_which_article_the_answer_came_from(mo
 
 # No search, no sources: a reply that did not use the help center must not claim one
 def test_a_reply_without_a_help_search_sends_no_sources(monkeypatch):
-    async def only_answers(messages, tools=None):
+    async def only_answers(messages, tools=None, purpose=None):
         yield "Hello there."
 
     monkeypatch.setattr(llm, "stream_turn", only_answers)
@@ -218,7 +218,7 @@ def test_a_help_search_that_finds_nothing_sends_no_sources(monkeypatch):
         asyncio.run(HelpCenterService(db, HelpPassageRepository(db), embedder).index_help_center_articles(ARTICLES))
     monkeypatch.setattr(chat_service, "embed_texts_for_search", embedder)
 
-    async def only_answers(messages, tools=None):
+    async def only_answers(messages, tools=None, purpose=None):
         yield "I do not have that information."
 
     monkeypatch.setattr(llm, "stream_turn", only_answers)
@@ -249,7 +249,7 @@ def test_passages_the_judge_rejects_are_not_given_to_the_model_or_announced_as_s
 
     seen = []
 
-    async def only_answers(messages, tools=None):
+    async def only_answers(messages, tools=None, purpose=None):
         seen.append(messages)
         yield "I do not have that information."
 
