@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from assistant.models import StoredSpan, StoredTurnTrace
+from assistant.models import Message, StoredSpan, StoredTurnTrace
 
 
 # Saves the trace of one turn: its summary row and its timed steps. Like the other repositories it never commits.
@@ -12,15 +12,46 @@ class TraceRepository:
         self.db = db
 
     # This customer's turns, newest first, for the Developer mode screen
-    def list_for_customer(self, owner: str, limit: int = 20) -> list[StoredTurnTrace]:
-        return list(
-            self.db.exec(
-                select(StoredTurnTrace)
+    def list_for_customer(self, owner: str, limit: int = 20) -> list[tuple[StoredTurnTrace, str | None]]:
+        # The customer's latest message in that chat when the turn was saved, fetched in the same query
+        question = (
+            select(Message.text)
+            .where(
+                Message.session_id == StoredTurnTrace.session_id,
+                Message.customer_id_hash == StoredTurnTrace.customer_id_hash,
+                Message.role == "user",
+                Message.created_at <= StoredTurnTrace.created_at
+            )
+            .order_by(Message.created_at.desc())
+            .limit(1)
+            .correlate(StoredTurnTrace)
+            .scalar_subquery()
+        )
+        rows = self.db.exec(
+                select(StoredTurnTrace, question)
                 .where(StoredTurnTrace.customer_id_hash == owner)
                 .order_by(StoredTurnTrace.created_at.desc())
                 .limit(limit)
-            ).all()
-        )
+                ).all()
+        return [(turn, asked) for turn, asked in rows]
+
+    # The words on both sides of one turn: what the customer asked and the reply saved under its trace id
+    def question_and_answer_for_turn(self, turn: StoredTurnTrace) -> tuple[str | None, str | None]:
+        question = self.db.exec(
+            select(Message.text)
+            .where(
+                Message.session_id == turn.session_id,
+                Message.customer_id_hash == turn.customer_id_hash,
+                Message.role == "user",
+                Message.created_at <= turn.created_at
+            )
+            .order_by(Message.created_at.desc())
+        ).first()
+
+        answer = self.db.exec(
+            select(Message.text).where(Message.trace_id == turn.trace_id, Message.customer_id_hash == turn.customer_id_hash)
+        ).first()
+        return question, answer
 
     # One of this customer's turns with its steps in the order they started. None if there is no such turn
     # OR it belongs to someone else: the caller cannot tell the two apart.

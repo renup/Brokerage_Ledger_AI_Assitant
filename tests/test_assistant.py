@@ -327,6 +327,25 @@ def save_turn_for(user, trace_id, created_at, steps=()):
         db.commit()
 
 
+# The words shown beside a trace come from the chat history, for the list and for one turn
+def test_a_turn_is_shown_with_its_own_question_and_answer(client_as):
+    client = client_as(MAYA)
+    first = parse_sse(chat(client, message="first question").text)[-1][1]["trace_id"]
+    second = parse_sse(chat(client, message="second question").text)[-1][1]["trace_id"]
+    listed = {t["trace_id"]: t["question"] for t in client.get("/traces").json()}
+    assert listed == {first: "first question", second: "second question"}
+    detail = client.get(f"/traces/{first}").json()
+    assert (detail["question"], detail["answer"]) == ("first question", "Hello there!")
+
+
+# A turn with no stored messages is still listed, with nothing to show for the words
+def test_a_turn_without_messages_has_no_question_or_answer(client_as):
+    from datetime import datetime, timezone
+    save_turn_for(MAYA, "bare", datetime.now(timezone.utc))
+    detail = client_as(MAYA).get("/traces/bare").json()
+    assert (detail["question"], detail["answer"]) == (None, None)
+
+
 def test_recent_turns_come_newest_first_and_only_the_callers_own(client_as):
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
@@ -335,7 +354,7 @@ def test_recent_turns_come_newest_first_and_only_the_callers_own(client_as):
     save_turn_for(RENU, "renus", now)
     turns = client_as(MAYA).get("/traces").json()
     assert [t["trace_id"] for t in turns] == ["new", "old"]
-    assert set(turns[0]) == {"trace_id", "session_id", "route", "outcome", "total_ms", "created_at"}
+    assert set(turns[0]) == {"trace_id", "session_id", "route", "outcome", "total_ms", "created_at", "question"}
 
 
 def test_the_limit_caps_how_many_turns_come_back_and_bad_limits_are_refused(client_as):
