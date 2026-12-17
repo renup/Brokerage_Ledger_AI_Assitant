@@ -16,7 +16,8 @@ def recent_turns(
     user: dict = Depends(get_current_user),
     traces: TraceRepository = Depends(get_trace_repository),
 ):
-    return [TurnTraceOut.from_turn(t) for t in traces.list_for_customer(customer_hash(user["id"]), limit)]
+    rows = traces.list_for_customer(customer_hash(user["id"]), limit)
+    return [TurnTraceOut.from_turn(turn, question) for turn, question in rows]
 
 
 
@@ -31,4 +32,5 @@ def one_turn(
     if found is None:
         raise NotFoundError("Trace not found")
     turn, steps = found
-    return TurnTraceDetailOut(**TurnTraceOut.from_turn(turn).model_dump(), steps=[SpanOut.from_span(s) for s in steps])
+    question, answer = traces.question_and_answer_for_turn(turn)
+    return TurnTraceDetailOut(**TurnTraceOut.from_turn(turn, question).model_dump(), answer=answer, steps=[SpanOut.from_span(s) for s in steps])

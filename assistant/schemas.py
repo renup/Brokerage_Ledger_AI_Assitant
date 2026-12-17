@@ -110,10 +110,12 @@ class TurnTraceOut(BaseModel):
     outcome: str
     total_ms: int
     created_at: datetime
+    # What the customer asked; None if no message is found
+    question: str | None = None
 
     @classmethod
-    def from_turn(cls, t: StoredTurnTrace) -> "TurnTraceOut":
-        return cls(trace_id=t.trace_id, session_id=t.session_id, route=t.route, outcome=t.outcome, total_ms=t.total_ms, created_at=t.created_at)
+    def from_turn(cls, t: StoredTurnTrace, question: str | None = None) -> "TurnTraceOut":
+        return cls(trace_id=t.trace_id, session_id=t.session_id, route=t.route, outcome=t.outcome, total_ms=t.total_ms, created_at=t.created_at, question=question)
 
 
 # One timed step of a turn
@@ -133,3 +135,5 @@ class SpanOut(BaseModel):
 # One turn with all its steps
 class TurnTraceDetailOut(TurnTraceOut):
     steps: list[SpanOut]
+    # The saved reply; None if the turn saved none
+    answer: str | None = None
