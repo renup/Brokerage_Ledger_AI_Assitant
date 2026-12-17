@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from assistant.config import settings
 from assistant.errors import NotFoundError, ActionAlreadyDecidedError, ActionExpiredError
-from assistant.routers import chat, health, sessions, actions
+from assistant.routers import chat, health, sessions, actions, traces
 from assistant.services.model_readiness import get_models_ready_for_first_customer
 
 
@@ -51,3 +51,4 @@ app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(sessions.router)
 app.include_router(actions.router)
+app.include_router(traces.router)

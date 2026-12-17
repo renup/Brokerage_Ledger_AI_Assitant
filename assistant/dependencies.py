@@ -11,6 +11,7 @@ from assistant.repositories.messages import MessageRepository
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.audit import AuditRepository
 from assistant.services.chat_service import ChatService
+from assistant.repositories.traces import TraceRepository
 from assistant.services.tool_router import ToolRouter
 from assistant.services.action_service import ActionService
 from assistant.tools import ALL_TOOLS
@@ -24,6 +25,10 @@ from assistant.tools.registry import ToolRegistry
 def get_message_repo(db: Session = Depends(get_db)) -> MessageRepository:
     return MessageRepository(db)
 
+
+# One TraceRepository per request, on this request's database session
+def get_trace_repository(db: Session = Depends(get_db)) -> TraceRepository:
+    return TraceRepository(db)
 
 # The shared connection pool created in main.py's lifespan
 def get_http_client(request: Request) -> httpx.AsyncClient:
