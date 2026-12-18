@@ -60,11 +60,12 @@ async def answer_end_to_end(question: str, search_help) -> tuple[str, list[str],
 
 
 # A stopped answer is a problem in itself: the customer got an apology instead of an answer
-def find_problems(case: dict, answer: str, stopped_because: str | None = None) -> list[str]:
+def find_problems(case: dict, answer: str, tools_used: list[str], stopped_because: str | None = None) -> list[str]:
     lowered = answer.lower()
     problems = [f"guard stopped the answer: {stopped_because}"] if stopped_because else []
     problems += [f"missing: {w[0]!r}" for w in case.get("must_state", []) if not any(x.lower() in lowered for x in w)]
     problems += [f"must not say: {w[0]!r}" for w in case.get("must_not_state", []) if any(x.lower() in lowered for x in w)]
+    problems += [f"did not look up: {tool!r}" for tool in case.get("must_use_tools", []) if tool not in tools_used]
     return problems
 
 
@@ -81,7 +82,7 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
             # Each attempt is a trace of its own, so the model calls are recorded the way they are in the app
             trace = recorder.begin_attempt(case["id"])
             answer, tools_used, stopped_because = await answer_end_to_end(case["question"], search_help)
-            problems = find_problems(case, answer, stopped_because)
+            problems = find_problems(case, answer, tools_used, stopped_because)
             recorder.finish_attempt(trace, case["question"], answer, problems)
             attempts.append({"tools": tools_used, "answer": answer, "problems": problems})
         passed = sum(not a["problems"] for a in attempts)
