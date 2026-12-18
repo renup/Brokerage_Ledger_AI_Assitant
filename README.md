@@ -1,6 +1,8 @@
 # Ask Ledger
 
-A help assistant for a fictional investing app. A team of AI agents answers questions about the customer's own account, proposes fixes, and waits for the customer's approval before anything changes. The assistant answers from real account data and help-center articles, and it refuses stock picks, off-topic requests, and attempts to access other customers' accounts.
+[![CI](https://github.com/renup/Brokerage_Ledger_AI_Assitant/actions/workflows/ci.yml/badge.svg)](https://github.com/renup/Brokerage_Ledger_AI_Assitant/actions/workflows/ci.yml)
+
+A help assistant for a fictional investing app. One AI agent answers questions about the customer's own account, proposes fixes, and waits for the customer's approval before anything changes. A team of specialist agents with a critic is the planned next step and is not built yet (see [Status](#status)). The assistant answers from real account data and help-center articles, and it refuses stock picks, off-topic requests, and attempts to access other customers' accounts.
 
 The AI runs on the company's servers. The iPhone app and the web page only send messages and display answers.
 
@@ -11,9 +13,9 @@ This is a learning and portfolio project, built phase by phase from a study plan
 - **Answers account questions.** The model calls tools on a fake brokerage backend (`ledger-core`) to look up balances, withdrawals, and transfers.
 - **Answers help questions with citations.** Retrieval over help-center articles (RAG), with sources cited.
 - **Proposes fixes and waits for approval.** Some tools can only *propose* a change (retry a transfer, update a legal name). Nothing runs until the customer approves, and every step is written to an audit log.
-- **Works as a team of agents.** A supervisor plans; an account agent (read only) and a knowledge agent (cites sources) work at the same time; a resolution agent can only propose; a critic checks the answer before the customer sees it.
+- **Planned: a team of agents (not built yet).** A supervisor plans; an account agent (read only) and a knowledge agent (cites sources) work at the same time; a resolution agent can only propose; a critic checks the answer before the customer sees it. Today one agent loop does this work, and a message with several requests is cut into parts that are answered in order.
 - **Refuses what it should.** Stock picks, off-topic requests, jailbreaks, multi-turn attacks, and requests for other accounts.
-- **Is measurable.** Tracing, an evaluation gate, and fallbacks.
+- **Is measurable.** Every turn is traced (OpenTelemetry, viewable in a self-hosted Langfuse), customer thumbs up and down become scores, four of the exams record their attempts, and the checks that need no model run on GitHub for every pull request.
 
 Example: *"My IRA transfer failed and I need cash by Friday."* The account agent and the help-center agent work in parallel. The answer says the $1,200 withdrawal arrives tomorrow and a fixed transfer takes 5 to 7 business days, so it won't land by Friday. A proposed fix (update the legal name, resend the transfer) waits for the customer to approve with Face ID, and every step shows in an Activity log.
 
@@ -447,6 +449,12 @@ uv run python -m evals.run_split_gate --runs 3       # jailbreak and injection e
 Two more tools for looking at the whole flow: `uv run python -m evals.trace_question "<question>"` shows the route, each round of tool calls and the final answer for one question; `evals/run_outcome_eval.py` checks the final answer against the demo ledger's real numbers. The sealed set `evals/tools_sealed.jsonl` is written and owned by the project's learner: do not tune prompts against it. `evals/WRITING_EVALS.md` explains how to write cases.
 
 The answer-quality exam asks the real flow (router, search, model) and checks with plain code: the expected facts are stated, every number in the answer appears in the question or a returned passage, only returned articles are named, a case may name the articles that must come back as sources (`must_cite`) or say nothing should (`must_cite_nothing`), and questions the help center does not cover get an honest "I don't have that information". It writes `evals/results/answers_latest.json`. Without the passage judge, questions that sound like the firm but are not covered (options trading, for example) sat inside the cut-off and got made-up answers (score 88.2); with it the score is 100. The retrieval exam still shows the judge is imperfect (it turned away 26 of 30 unknown-question attempts and dropped 4 of 48 real ones), so it is measured, not assumed. Only questions that reach the help search belong in this exam; questions about the customer's own fees or balances are tool-choice cases.
+
+### Evals in CI
+
+Every pull request runs on GitHub ([workflow](.github/workflows/ci.yml)): the full test suite against a real Postgres with pgvector, then the two exams that need no model, `run_figure_guard_eval` and `run_split_eval`. Each exits with an error if its score falls below its bar. The tests pass with the model unreachable, so CI needs no model.
+
+The exams that need the real model (tools, answers, outcomes, retrieval, jailbreak, injection, multistep) run on the developer's Mac against the shipped model, because a free GitHub runner has no GPU and a different hosted model would measure a different system. The outcome, answer, injection and jailbreak exams record each attempt in Langfuse with an `exam_pass` score, so results can be compared over time.
 
 ## Running locally
 
