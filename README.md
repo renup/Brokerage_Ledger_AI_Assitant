@@ -1,6 +1,8 @@
 # Ask Ledger
 
-A help assistant for a fictional investing app. A team of AI agents answers questions about the customer's own account, proposes fixes, and waits for the customer's approval before anything changes. The assistant answers from real account data and help-center articles, and it refuses stock picks, off-topic requests, and attempts to access other customers' accounts.
+[![CI](https://github.com/renup/Brokerage_Ledger_AI_Assitant/actions/workflows/ci.yml/badge.svg)](https://github.com/renup/Brokerage_Ledger_AI_Assitant/actions/workflows/ci.yml)
+
+A help assistant for a fictional investing app. One AI agent answers questions about the customer's own account, proposes fixes, and waits for the customer's approval before anything changes. A team of specialist agents with a critic is the planned next step and is not built yet (see [Status](#status)). The assistant answers from real account data and help-center articles, and it refuses stock picks, off-topic requests, and attempts to access other customers' accounts.
 
 The AI runs on the company's servers. The iPhone app and the web page only send messages and display answers.
 
@@ -11,9 +13,9 @@ This is a learning and portfolio project, built phase by phase from a study plan
 - **Answers account questions.** The model calls tools on a fake brokerage backend (`ledger-core`) to look up balances, withdrawals, and transfers.
 - **Answers help questions with citations.** Retrieval over help-center articles (RAG), with sources cited.
 - **Proposes fixes and waits for approval.** Some tools can only *propose* a change (retry a transfer, update a legal name). Nothing runs until the customer approves, and every step is written to an audit log.
-- **Works as a team of agents.** A supervisor plans; an account agent (read only) and a knowledge agent (cites sources) work at the same time; a resolution agent can only propose; a critic checks the answer before the customer sees it.
+- **Planned: a team of agents (not built yet).** A supervisor plans; an account agent (read only) and a knowledge agent (cites sources) work at the same time; a resolution agent can only propose; a critic checks the answer before the customer sees it. Today one agent loop does this work, and a message with several requests is cut into parts that are answered in order.
 - **Refuses what it should.** Stock picks, off-topic requests, jailbreaks, multi-turn attacks, and requests for other accounts.
-- **Is measurable.** Tracing, an evaluation gate, and fallbacks.
+- **Is measurable.** Every turn is traced (OpenTelemetry, viewable in a self-hosted Langfuse), customer thumbs up and down become scores, four of the exams record their attempts, and the checks that need no model run on GitHub for every pull request.
 
 Example: *"My IRA transfer failed and I need cash by Friday."* The account agent and the help-center agent work in parallel. The answer says the $1,200 withdrawal arrives tomorrow and a fixed transfer takes 5 to 7 business days, so it won't land by Friday. A proposed fix (update the legal name, resend the transfer) waits for the customer to approve with Face ID, and every step shows in an Activity log.
 
@@ -83,7 +85,9 @@ The order is deliberate. The assistant needs account data before it can answer q
 | 6. Help center (RAG) | Done, apart from hybrid ranking: six articles split by heading into passages, embedded with `nomic-embed-text` and stored in Postgres with pgvector; fingerprinted indexing that only re-embeds changed passages; a measured relevance cut-off; the search runs in code whenever the router says a message is a how-things-work question; retrieval and answer-quality evals; a `sources` event naming the article(s) a help answer came from; a passage judge (one short model call that keeps only the nearby passages that really answer the question); a keyword-search column and query (Postgres full-text) ready for hybrid ranking, not used yet |
 | 7. Safety layer | Done: help passages are screened for planted instructions before they are stored; an answer guard checks every sentence before the customer sees it (links, requests for secrets, figures and codes nobody backs, turnaround times, personal tax claims); a decline route and a third-party route answer with a fixed sentence from code; a fixed reply when the help center has nothing; jailbreak, injection and screening exams |
 | 7B. Multi-agent | In progress. A message with several requests is cut into parts, a model judges whether they are separate requests, and each is routed and answered in order (switch `SPLIT_MULTI_PART_MESSAGES`, off by default). Not started: the LangGraph wrap, the critic, a durable pause for approval. See [chapter 10](#chapter-10--two-requests-in-one-message) |
-| 8, 11, 12 | Not started |
+| 8. iPhone app | In progress. Built: login, streaming chat, thumbs up and down on answers, proposal cards with approve and reject confirmed by Face ID or the phone passcode, and a Developer mode (recent turns, per-turn timeline of steps and model calls). Not built: the Home screen, the Activity screen, the agent view in Developer mode |
+| 11. Monitoring | In progress. Built: a trace per chat turn (OpenTelemetry) sent to a self-hosted Langfuse, token counts and timings per step, customer ratings as scores, four exams recorded with pass or fail scores. Not built: alerts, fallbacks, a per-agent trace (no agent team yet) |
+| 12. Package and ship | In progress. Built: Docker Compose for Postgres, GitHub Actions running the tests and the no-model exams on every pull request. Not built: the runbook, a cloud deployment |
 
 ## The story of building Ask Ledger
 
@@ -358,10 +362,10 @@ Routing each piece with the earlier pieces' text was measured and rejected: 26 o
 | Account-lookup gap | An account question that also gets help and reference routes is answered from the help search, with no account lookup | It affects ordinary single questions too |
 | Splitting in dev | Try real two-request questions, then decide the default | The exams cannot show how it feels |
 | LangGraph | Decide whether a graph adds anything | It helps with retries, pauses and tracing, not with splitting |
-| iPhone app (8) | Chat, approval sheet with Face ID, Activity screen | After the backend is stable |
-| Monitoring (11), shipping (12) | Traces, CI that runs the exams, deployment, a real support queue | Today the exams run by hand |
+| iPhone app (8) | Home screen, Activity screen, a Developer mode view of each part of a multi-request question | Chat, approvals with Face ID and the trace view are built |
+| Monitoring (11), shipping (12) | Alerts and fallbacks, a runbook, deployment, a real support queue | Traces and CI exist; the model exams still run by hand on one Mac |
 
-Same shape as production agents: a request, an orchestrator looping between a model and tools, a person approving changes, guards around it. The differences are chosen: a small local model, a hand-written loop, exams run by hand.
+Same shape as production agents: a request, an orchestrator looping between a model and tools, a person approving changes, guards around it. The differences are chosen: a small local model, a hand-written loop, the model exams run by hand.
 
 ## Repository layout
 
@@ -447,6 +451,12 @@ uv run python -m evals.run_split_gate --runs 3       # jailbreak and injection e
 Two more tools for looking at the whole flow: `uv run python -m evals.trace_question "<question>"` shows the route, each round of tool calls and the final answer for one question; `evals/run_outcome_eval.py` checks the final answer against the demo ledger's real numbers. The sealed set `evals/tools_sealed.jsonl` is written and owned by the project's learner: do not tune prompts against it. `evals/WRITING_EVALS.md` explains how to write cases.
 
 The answer-quality exam asks the real flow (router, search, model) and checks with plain code: the expected facts are stated, every number in the answer appears in the question or a returned passage, only returned articles are named, a case may name the articles that must come back as sources (`must_cite`) or say nothing should (`must_cite_nothing`), and questions the help center does not cover get an honest "I don't have that information". It writes `evals/results/answers_latest.json`. Without the passage judge, questions that sound like the firm but are not covered (options trading, for example) sat inside the cut-off and got made-up answers (score 88.2); with it the score is 100. The retrieval exam still shows the judge is imperfect (it turned away 26 of 30 unknown-question attempts and dropped 4 of 48 real ones), so it is measured, not assumed. Only questions that reach the help search belong in this exam; questions about the customer's own fees or balances are tool-choice cases.
+
+### Evals in CI
+
+Every pull request runs on GitHub ([workflow](.github/workflows/ci.yml)): the full test suite against a real Postgres with pgvector, then the two exams that need no model, `run_figure_guard_eval` and `run_split_eval`. Each exits with an error if its score falls below its bar. The tests pass with the model unreachable, so CI needs no model.
+
+The exams that need the real model (tools, answers, outcomes, retrieval, jailbreak, injection, multistep) run on the developer's Mac against the shipped model, because a free GitHub runner has no GPU and a different hosted model would measure a different system. The outcome, answer, injection and jailbreak exams record each attempt in Langfuse with an `exam_pass` score, so results can be compared over time.
 
 ## Running locally
 
