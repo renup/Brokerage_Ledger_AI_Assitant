@@ -415,3 +415,31 @@ def test_a_chat_turn_produces_opentelemetry_spans(client_as):
     assert {"route", "first_word"} <= set(spans)
     assert all(s.parent.span_id == turn.context.span_id for name, s in spans.items() if name != "turn")
     assert "private" not in str([(s.name, dict(s.attributes)) for s in spans.values()])
+
+
+# Switched on, the turn span carries what the customer asked and what they were told
+@pytest.mark.parametrize("switched_on", [False, True])
+def test_the_turn_span_carries_the_words_only_when_switched_on(client_as, monkeypatch, switched_on):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from assistant.config import settings
+    from assistant.dependencies import get_tracer
+
+    monkeypatch.setattr(settings, "trace_message_text", switched_on)
+    exported = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    client = client_as(MAYA)
+    assistant_app.dependency_overrides[get_tracer] = lambda: provider.get_tracer("test")
+    events = parse_sse(chat(client, message="a very private question").text)
+
+    turn = {s.name: s for s in exported.get_finished_spans()}["turn"]
+    if switched_on:
+        assert turn.attributes["langfuse.observation.input"] == "a very private question"
+        answer = "".join(data["text"] for name, data in events if name == "token")
+        assert turn.attributes["langfuse.observation.output"] == answer != ""
+    else:
+        assert "langfuse.observation.input" not in turn.attributes
+        assert "langfuse.observation.output" not in turn.attributes

@@ -1,0 +1,21 @@
+# Our changes to Langfuse's own docker-compose.yml, which is kept unmodified so it can be replaced on upgrade.
+# Compose merges this file automatically. Only this Mac can reach Langfuse.
+services:
+  langfuse-web:
+    ports: !override
+      - 127.0.0.1:3000:3000
+  minio:
+    ports: !override
+      - 127.0.0.1:9090:9000
+  # These talk to each other inside Docker, so they need no port on the Mac (5432 is taken by the app's Postgres)
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  clickhouse:
+    ports: !reset []
+  langfuse-worker:
+    ports: !reset []
+  # Not used: it routes model calls through Langfuse, and we only send traces
+  langfuse-ai-gateway:
+    profiles: ["ai-gateway"]

@@ -18,6 +18,10 @@ os.environ["DATABASE_URL"] = _test_url("ledger_core", "LEDGER_CORE_DB_PASSWORD")
 os.environ["ASSISTANT_DATABASE_URL"] = _test_url("assistant", "ASSISTANT_DB_PASSWORD")
 # A fixed secret so the tests don't depend on your .env file
 os.environ["JWT_SECRET"] = "test-secret-not-for-real-use-0123456789"
+# Tests must never send traces to the Langfuse named in your .env
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
+os.environ["TRACE_MESSAGE_TEXT"] = "false"
 
 import pytest
 from alembic import command

@@ -2,10 +2,11 @@ from functools import lru_cache
 
 import httpx
 from fastapi import Depends, Request
-from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import Tracer
 from sqlmodel import Session
 
+from assistant.config import settings
+from assistant.services.trace_export import tracer_provider_reporting_to_langfuse
 from assistant.auth import get_bearer_token
 from assistant.clients.ledger import LedgerClient
 from assistant.database import get_db
@@ -57,10 +58,10 @@ def get_tool_router() -> ToolRouter:
     return ToolRouter()
 
 
-# One tracer for the whole app, built the first time it is needed. Its spans go nowhere until a destination is added.
+# One tracer for the whole app, built the first time it is needed. Its spans are sent to Langfuse when its keys are set.
 @lru_cache
 def get_tracer() -> Tracer:
-    return TracerProvider().get_tracer("assistant")
+    return tracer_provider_reporting_to_langfuse(settings).get_tracer("assistant")
 
 
 def get_chat_service(

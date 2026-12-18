@@ -22,6 +22,7 @@ dependencies = [
     "alembic>=1.20.1",
     "pgvector>=0.4",
     "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
 ]
 
 # Tools needed to develop and test, but not to run the services
