@@ -46,8 +46,11 @@ private struct TurnRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
+                Text(turn.question ?? "Question not recorded")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
                 Text(turn.route)
-                    .font(.subheadline)
+                    .font(.caption)
                 
                 Text(turn.startedAt.formatted(date: .omitted, time: .standard))
                     .font(.caption)

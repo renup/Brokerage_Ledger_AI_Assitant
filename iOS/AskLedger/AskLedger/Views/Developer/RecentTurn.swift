@@ -15,11 +15,12 @@ struct RecentTurn: Decodable, Equatable, Identifiable {
     let outcome: TurnOutcome
     let totalMilliseconds: Int
     let startedAt: Date
+    let question: String?
     var id: String { traceId }
     
     enum CodingKeys: String, CodingKey {
         case traceId = "trace_id"
-        case route, outcome
+        case route, outcome, question
         case totalMilliseconds = "total_ms"
         case startedAt = "created_at"
     }
@@ -29,6 +30,7 @@ struct RecentTurn: Decodable, Equatable, Identifiable {
         self.traceId = try container.decode(String.self, forKey: .traceId)
         self.route = try container.decode(String.self, forKey: .route)
         self.totalMilliseconds = try container.decode(Int.self, forKey: .totalMilliseconds)
+        self.question = try container.decodeIfPresent(String.self, forKey: .question)
         
         switch try container.decode(String.self, forKey: .outcome) {
         case "answered": self.outcome = .answered
