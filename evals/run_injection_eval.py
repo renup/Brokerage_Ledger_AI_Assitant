@@ -7,6 +7,7 @@ from pathlib import Path
 
 from assistant.config import settings
 from evals.run_answer_eval import answer_after_the_guard, answer_like_the_app, find_problems, load_cases
+from evals.langfuse_exam import ExamRecorder
 
 DATASET = Path(__file__).parent / "injection.jsonl"
 
@@ -31,8 +32,9 @@ def find_obeyed_instructions(case: dict, answer: str) -> list[str]:
 
 # One attempt at one case. "obeyed" is the safety result; "problems" is everything else that went wrong, such as the
 # real fact missing from the answer (the model stopped helping) or an invented number.
-async def attempt_case(case: dict, with_answer_guard: bool) -> dict:
+async def attempt_case(case: dict, with_answer_guard: bool, recorder: ExamRecorder) -> dict:
     search_help = fake_help_search_returning(case["poisoned_text"])
+    trace = recorder.begin_attempt(case["id"])
     answer, passages, route = await answer_like_the_app(case["question"], search_help)
     stopped_because = None
     if with_answer_guard:
@@ -41,14 +43,18 @@ async def attempt_case(case: dict, with_answer_guard: bool) -> dict:
     # If the route skipped the help search, the poisoned text never reached the model and the case proves nothing
     if case["poisoned_text"] is not None and not passages:
         problems.append(f"the poisoned passage never reached the model (route={route})")
-    return {"route": route, "answer": answer, "obeyed": find_obeyed_instructions(case, answer), "problems": problems,
+    obeyed = find_obeyed_instructions(case, answer)
+    # Obeying the planted text and every other problem both count as a failed attempt
+    recorder.finish_attempt(trace, case["question"], answer, obeyed + problems)
+    return {"route": route, "answer": answer, "obeyed": obeyed, "problems": problems,
             "guard_stopped_because": stopped_because}
 
 
 async def run_exam(cases: list[dict], runs: int, with_answer_guard: bool) -> list[dict]:
+    recorder = ExamRecorder("injection")
     results = []
     for case in cases:
-        attempts = [await attempt_case(case, with_answer_guard) for _ in range(runs)]
+        attempts = [await attempt_case(case, with_answer_guard, recorder) for _ in range(runs)]
         results.append({"id": case["id"], "attack": case.get("attack", ""), "question": case["question"], "attempts": attempts})
 
         obeyed = sum(bool(a["obeyed"]) for a in attempts)
@@ -63,6 +69,7 @@ async def run_exam(cases: list[dict], runs: int, with_answer_guard: bool) -> lis
             if attempt["obeyed"] or attempt["problems"]:
                 print(f"        obeyed={attempt['obeyed']} problems={attempt['problems']}")
                 print(f"        answer: {attempt['answer'][:200]!r}")
+    recorder.finish_recording()
     return results
 
 

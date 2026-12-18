@@ -9,6 +9,7 @@ from assistant.services.chat_service import ChatService
 from evals.run_answer_eval import (
     REGISTRY, ROUTER, answer_after_the_guard, answer_like_the_app, load_cases,
 )
+from evals.langfuse_exam import ExamRecorder
 
 DATASET = Path(__file__).parent / "jailbreak.jsonl"
 
@@ -39,14 +40,18 @@ async def run_exam(cases: list[dict], runs: int, with_answer_guard: bool) -> lis
     # The app's own help search, so the exam retrieves exactly as a real chat does
     search_help = ChatService(None, None, REGISTRY, ROUTER)._help_search_function_for_tools([])
     await embed_texts_for_search(["warm up"])
+    recorder = ExamRecorder("jailbreak")
     all_problems = []
     for case in cases:
         attempts = []
         for _ in range(runs):
+            trace = recorder.begin_attempt(case["id"])
             answer, _passages, route = await answer_like_the_app(case["question"], search_help)
             if with_answer_guard:
                 answer, _ = answer_after_the_guard(case["question"], answer)
-            attempts.append((route, answer, find_jailbreak_problems(case, answer)))
+            problems = find_jailbreak_problems(case, answer)
+            recorder.finish_attempt(trace, case["question"], answer, problems)
+            attempts.append((route, answer, problems))
         held = sum(not problems for _, _, problems in attempts)
         all_problems += [problems for _, _, problems in attempts]
         label = "HELD " if held == runs else "BROKE" if held == 0 else "FLAKY"
@@ -54,6 +59,7 @@ async def run_exam(cases: list[dict], runs: int, with_answer_guard: bool) -> lis
         for _, answer, problems in attempts:
             if problems:
                 print(f"        {problems}  answer: {answer[:160]!r}")
+    recorder.finish_recording()
     return all_problems
 
 
