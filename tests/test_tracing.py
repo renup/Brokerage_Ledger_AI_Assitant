@@ -1,6 +1,9 @@
 import time
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from assistant.services.tracing import TurnTrace
 
@@ -68,3 +71,16 @@ def test_a_step_longer_than_the_turn_so_far_never_starts_before_the_turn():
     trace = TurnTrace("t1")
     trace.add_step_that_ended("tool:get_accounts", 5000)
     assert trace.spans[0].started_at_ms == 0
+
+
+def test_a_turn_can_be_tagged_for_filtering():
+    exported = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    trace = TurnTrace("t1", provider.get_tracer("test"))
+
+    trace.tag_turn("exam:outcomes", "out-1")
+    trace.end_turn()
+
+    [turn] = exported.get_finished_spans()
+    assert turn.attributes["langfuse.trace.tags"] == ("exam:outcomes", "out-1")
