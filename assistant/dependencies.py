@@ -1,4 +1,5 @@
-from functools import lru_cache
+from collections.abc import Callable
+from functools import lru_cache, partial
 
 import httpx
 from fastapi import Depends, Request
@@ -6,6 +7,7 @@ from opentelemetry.trace import Tracer
 from sqlmodel import Session
 
 from assistant.config import settings
+from assistant.services.rating_export import report_rating_to_langfuse
 from assistant.services.trace_export import tracer_provider_reporting_to_langfuse
 from assistant.auth import get_bearer_token
 from assistant.clients.ledger import LedgerClient
@@ -62,6 +64,11 @@ def get_tool_router() -> ToolRouter:
 @lru_cache
 def get_tracer() -> Tracer:
     return tracer_provider_reporting_to_langfuse(settings).get_tracer("assistant")
+
+
+# Sends a rating to Langfuse; a dependency so tests can swap it out
+def get_rating_reporter() -> Callable[[str, str | None, str], None]:
+    return partial(report_rating_to_langfuse, settings)
 
 
 def get_chat_service(

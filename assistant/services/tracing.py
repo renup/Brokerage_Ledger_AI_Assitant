@@ -9,6 +9,9 @@ from opentelemetry.trace import NoOpTracer, StatusCode, Tracer, set_span_in_cont
 STEP_INPUT = "langfuse.observation.input"
 STEP_OUTPUT = "langfuse.observation.output"
 
+# Set while a turn span is being started, so the exported trace gets the same id as our own trace
+id_of_turn_being_started: ContextVar[str | None] = ContextVar("id_of_turn_being_started", default=None)
+
 
 # One timed step of a turn ("route", "tool:get_accounts", "answer_guard"), as our own tables store it
 @dataclass
@@ -31,8 +34,10 @@ class TurnTrace:
         self._tracer = tracer
         # OpenTelemetry counts time in nanoseconds
         self._turn_started_ns = time.time_ns()
+        token = id_of_turn_being_started.set(trace_id)
         # The parent span that covers the whole turn
         self._turn_span = tracer.start_span("turn", start_time=self._turn_started_ns)
+        id_of_turn_being_started.reset(token)
         # Our trace id, so a trace seen in another tool can be matched to our row
         self._turn_span.set_attribute("app.trace_id", trace_id)
         # Every step is started "inside" this context, which makes it a child of the turn span

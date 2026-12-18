@@ -315,8 +315,11 @@ class ChatService:
 
     # Save a thumbs up/down. The repository only finds the message if all four conditions hold,
     # so any failure gives the same "not found" and reveals nothing about other people's messages.
-    def rate_reply(self, session_id: str, message_id: str, owner: str, rating: str) -> None:
+    def rate_reply(self, session_id: str, message_id: str, owner: str, rating: str) -> str | None:
         message = self.repo.get_assistant_message(message_id, session_id, owner)
         if message is None:
             raise NotFoundError("Message not found")
+        # Read before saving, which refreshes the row
+        trace_id = message.trace_id
         self.repo.set_rating(message, rating)
+        return trace_id

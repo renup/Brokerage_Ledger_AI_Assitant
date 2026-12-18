@@ -443,3 +443,18 @@ def test_the_turn_span_carries_the_words_only_when_switched_on(client_as, monkey
     else:
         assert "langfuse.observation.input" not in turn.attributes
         assert "langfuse.observation.output" not in turn.attributes
+
+
+# A saved rating is passed on with the reply's trace id; a refused one is not passed on at all
+def test_a_saved_rating_is_reported_with_the_replys_trace_id(client_as):
+    from assistant.dependencies import get_rating_reporter
+
+    reported = []
+    maya = client_as(MAYA)
+    assistant_app.dependency_overrides[get_rating_reporter] = lambda: lambda *rating: reported.append(rating)
+    done = parse_sse(chat(maya).text)[-1][1]
+
+    maya.post("/chat/s1/feedback", json={"message_id": done["message_id"], "rating": "down"})
+    maya.post("/chat/s1/feedback", json={"message_id": "no-such-message", "rating": "up"})
+
+    assert reported == [(done["message_id"], done["trace_id"], "down")]
