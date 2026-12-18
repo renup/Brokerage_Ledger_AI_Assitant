@@ -85,7 +85,9 @@ The order is deliberate. The assistant needs account data before it can answer q
 | 6. Help center (RAG) | Done, apart from hybrid ranking: six articles split by heading into passages, embedded with `nomic-embed-text` and stored in Postgres with pgvector; fingerprinted indexing that only re-embeds changed passages; a measured relevance cut-off; the search runs in code whenever the router says a message is a how-things-work question; retrieval and answer-quality evals; a `sources` event naming the article(s) a help answer came from; a passage judge (one short model call that keeps only the nearby passages that really answer the question); a keyword-search column and query (Postgres full-text) ready for hybrid ranking, not used yet |
 | 7. Safety layer | Done: help passages are screened for planted instructions before they are stored; an answer guard checks every sentence before the customer sees it (links, requests for secrets, figures and codes nobody backs, turnaround times, personal tax claims); a decline route and a third-party route answer with a fixed sentence from code; a fixed reply when the help center has nothing; jailbreak, injection and screening exams |
 | 7B. Multi-agent | In progress. A message with several requests is cut into parts, a model judges whether they are separate requests, and each is routed and answered in order (switch `SPLIT_MULTI_PART_MESSAGES`, off by default). Not started: the LangGraph wrap, the critic, a durable pause for approval. See [chapter 10](#chapter-10--two-requests-in-one-message) |
-| 8, 11, 12 | Not started |
+| 8. iPhone app | In progress. Built: login, streaming chat, thumbs up and down on answers, proposal cards with approve and reject confirmed by Face ID or the phone passcode, and a Developer mode (recent turns, per-turn timeline of steps and model calls). Not built: the Home screen, the Activity screen, the agent view in Developer mode |
+| 11. Monitoring | In progress. Built: a trace per chat turn (OpenTelemetry) sent to a self-hosted Langfuse, token counts and timings per step, customer ratings as scores, four exams recorded with pass or fail scores. Not built: alerts, fallbacks, a per-agent trace (no agent team yet) |
+| 12. Package and ship | In progress. Built: Docker Compose for Postgres, GitHub Actions running the tests and the no-model exams on every pull request. Not built: the runbook, a cloud deployment |
 
 ## The story of building Ask Ledger
 
@@ -360,10 +362,10 @@ Routing each piece with the earlier pieces' text was measured and rejected: 26 o
 | Account-lookup gap | An account question that also gets help and reference routes is answered from the help search, with no account lookup | It affects ordinary single questions too |
 | Splitting in dev | Try real two-request questions, then decide the default | The exams cannot show how it feels |
 | LangGraph | Decide whether a graph adds anything | It helps with retries, pauses and tracing, not with splitting |
-| iPhone app (8) | Chat, approval sheet with Face ID, Activity screen | After the backend is stable |
-| Monitoring (11), shipping (12) | Traces, CI that runs the exams, deployment, a real support queue | Today the exams run by hand |
+| iPhone app (8) | Home screen, Activity screen, a Developer mode view of each part of a multi-request question | Chat, approvals with Face ID and the trace view are built |
+| Monitoring (11), shipping (12) | Alerts and fallbacks, a runbook, deployment, a real support queue | Traces and CI exist; the model exams still run by hand on one Mac |
 
-Same shape as production agents: a request, an orchestrator looping between a model and tools, a person approving changes, guards around it. The differences are chosen: a small local model, a hand-written loop, exams run by hand.
+Same shape as production agents: a request, an orchestrator looping between a model and tools, a person approving changes, guards around it. The differences are chosen: a small local model, a hand-written loop, the model exams run by hand.
 
 ## Repository layout
 
