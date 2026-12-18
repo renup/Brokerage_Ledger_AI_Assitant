@@ -2,25 +2,21 @@ import argparse
 import asyncio
 import json
 import sys
-import uuid
 from pathlib import Path
 
 from assistant.clients.embeddings import embed_texts_for_search
-from assistant.config import settings
 from assistant.services.agent import Token, ToolRound
 from assistant.services.answer_guard import AnswerGuard
 from assistant.services.answer_parts import answer_routed_parts_in_order
 from assistant.services.chat_service import ChatService
-from assistant.services.langfuse_scores import send_score_to_langfuse
 from assistant.services.routed_parts import route_message_as_one_request
 from assistant.services.tool_router import ToolRouter
-from assistant.services.trace_export import tracer_provider_reporting_to_langfuse
-from assistant.services.tracing import TurnTrace, current_turn
 from assistant.tools import ALL_TOOLS
 from assistant.tools.base import ToolContext
 from assistant.tools.registry import ToolRegistry
 from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
+from evals.langfuse_exam import ExamRecorder
 
 DATASET = Path(__file__).parent / "outcomes.jsonl"
 REGISTRY = ToolRegistry(ALL_TOOLS)
@@ -77,21 +73,16 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
     search_help = ChatService(None, None, REGISTRY, ROUTER)._help_search_function_for_tools([])
     # Loads the embedding model first, so the first case does not time out
     await embed_texts_for_search(["warm up"])
-    # Sends to Langfuse only when its keys are in .env; otherwise this does nothing
-    provider = tracer_provider_reporting_to_langfuse(settings)
+    recorder = ExamRecorder("outcomes")
     results = []
     for case in cases:
         attempts = []
         for _ in range(runs):
             # Each attempt is a trace of its own, so the model calls are recorded the way they are in the app
-            trace = TurnTrace(str(uuid.uuid4()), provider.get_tracer("exam"), settings.trace_message_text)
-            trace.tag_turn("exam:outcomes", case["id"])
-            current_turn.set(trace)
+            trace = recorder.begin_attempt(case["id"])
             answer, tools_used, stopped_because = await answer_end_to_end(case["question"], search_help)
             problems = find_problems(case, answer, stopped_because)
-            trace.attach_words_to_turn(case["question"], answer)
-            trace.end_turn()
-            send_score_to_langfuse(settings, f"exam-outcomes-{trace.trace_id}", trace.trace_id, "exam_pass", not problems)
+            recorder.finish_attempt(trace, case["question"], answer, problems)
             attempts.append({"tools": tools_used, "answer": answer, "problems": problems})
         passed = sum(not a["problems"] for a in attempts)
         label = "PASS " if passed == runs else "FAIL " if passed == 0 else "FLAKY"
@@ -100,8 +91,7 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
             if attempt["problems"]:
                 print(f"        {attempt['problems']}  answer: {attempt['answer'][:140]!r}")
         results.append({**case, "attempts": attempts})
-    # Sends whatever is still waiting, before the program exits
-    provider.shutdown()
+    recorder.finish_recording()
     return results
 
 

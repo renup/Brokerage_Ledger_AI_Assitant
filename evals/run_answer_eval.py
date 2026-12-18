@@ -19,6 +19,7 @@ from assistant.tools.base import ToolContext, ToolGroup
 from assistant.tools.registry import ToolRegistry
 from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
+from evals.langfuse_exam import ExamRecorder
 
 DATASET = Path(__file__).parent / "answer_quality.jsonl"
 ARTICLES_FOLDER = Path(__file__).parent.parent / "assistant" / "knowledge" / "help_center"
@@ -146,14 +147,18 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
     # The first embedding after Ollama has been idle loads the embedding model (about 20 seconds), far longer than the
     # search tool's 2-second limit. Load it once now so the cases measure answers, not that cold start.
     await embed_texts_for_search(["warm up"])
+    recorder = ExamRecorder("answers")
     results = []
     for case in cases:
         attempts = []
         for _ in range(runs):
+            trace = recorder.begin_attempt(case["id"])
             answer, passages, route = await answer_like_the_app(case["question"], search_help)
             # Measured, not scored: a real answer the guard would stop is a false stop
             _, guard_stopped_because = answer_after_the_guard(case["question"], answer)
-            attempts.append({"route": route, "answer": answer, "problems": find_problems(case, answer, passages),
+            problems = find_problems(case, answer, passages)
+            recorder.finish_attempt(trace, case["question"], answer, problems)
+            attempts.append({"route": route, "answer": answer, "problems": problems,
                              "guard_stopped_because": guard_stopped_because})
         results.append({"id": case["id"], "question": case["question"], "attempts": attempts})
 
@@ -165,6 +170,7 @@ async def run(cases: list[dict], runs: int) -> list[dict]:
                 print(f"        {attempt['problems']}  answer: {attempt['answer'][:110]!r}")
             if attempt["guard_stopped_because"]:
                 print(f"        GUARD WOULD STOP: {attempt['guard_stopped_because']}  answer: {attempt['answer'][:160]!r}")
+    recorder.finish_recording()
     return results
 
 
