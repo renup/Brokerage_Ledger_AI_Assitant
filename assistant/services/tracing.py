@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 
 from opentelemetry.trace import NoOpTracer, StatusCode, Tracer, set_span_in_context
 
+# The attribute names Langfuse shows as a step's input and output. They hold words, so our tables never store them.
+STEP_INPUT = "langfuse.observation.input"
+STEP_OUTPUT = "langfuse.observation.output"
+
 
 # One timed step of a turn ("route", "tool:get_accounts", "answer_guard"), as our own tables store it
 @dataclass
@@ -21,7 +25,7 @@ class Span:
 # Langfuse) and in self.spans (for our own tables). Built fresh for each turn, so nothing is shared between customers.
 class TurnTrace:
     # The tracer is passed in, never global. The default does nothing, so evals and tests need no setup.
-    def __init__(self, trace_id: str, tracer: Tracer = NoOpTracer()):
+    def __init__(self, trace_id: str, tracer: Tracer = NoOpTracer(), sends_message_text: bool = False):
         self.trace_id = trace_id
         self.spans: list[Span] = []
         self._tracer = tracer
@@ -33,6 +37,7 @@ class TurnTrace:
         self._turn_span.set_attribute("app.trace_id", trace_id)
         # Every step is started "inside" this context, which makes it a child of the turn span
         self._inside_turn = set_span_in_context(self._turn_span)
+        self.sends_message_text = sends_message_text
 
     # Adds a step that was timed somewhere else (each tool times itself inside the agent loop). It is placed
     # so that it ends now, but never before the turn started.
@@ -68,6 +73,11 @@ class TurnTrace:
     def end_turn(self) -> None:
         self._turn_span.end()
 
+    # Puts the question and answer on the turn span, only when sending words is switched on
+    def attach_words_to_turn(self, question: str, answer: str) -> None:
+        if self.sends_message_text:
+            self._turn_span.set_attributes({STEP_INPUT: question, STEP_OUTPUT: answer})
+
     # The whole turn so far, in milliseconds
     def total_ms(self) -> int:
         return round((time.time_ns() - self._turn_started_ns) / 1_000_000)
@@ -75,7 +85,8 @@ class TurnTrace:
     # Records one finished step in the list that becomes database rows
     def _keep_for_our_tables(self, name: str, started_ns: int, duration_ms: int, attributes: dict) -> None:
         started_at_ms = round((started_ns - self._turn_started_ns) / 1_000_000)
-        self.spans.append(Span(name, started_at_ms, duration_ms, attributes))
+        without_words = {key: value for key, value in attributes.items() if key not in (STEP_INPUT, STEP_OUTPUT)}
+        self.spans.append(Span(name, started_at_ms, duration_ms, without_words))
 
 
 # The trace of the turn being handled right now; None outside a chat turn (evals, start-up practice).

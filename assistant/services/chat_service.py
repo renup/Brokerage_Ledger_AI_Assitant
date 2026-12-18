@@ -115,7 +115,9 @@ class ChatService:
     async def stream_reply(self, messages: list[dict], session_id: str, owner: str) -> AsyncIterator[str]:
         message_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
-        trace = TurnTrace(trace_id, self.tracer)
+        trace = TurnTrace(trace_id, self.tracer, settings.trace_message_text)
+        # The customer's new message is the last one in the conversation
+        question = messages[-1]["content"]
         # Model calls made while handling this message record themselves into this trace
         current_turn.set(trace)
         outcome = "answered"
@@ -192,6 +194,7 @@ class ChatService:
             # Log the real cause for us; tell the client only something safe
             logger.exception("Model call failed (trace_id=%s)", trace_id)
             outcome = "error"
+            trace.attach_words_to_turn(question, "".join(parts))
             await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
             yield sse("error", {"message": "The assistant is unavailable right now. Please try again"})
             return
@@ -199,6 +202,7 @@ class ChatService:
         reply = self._assemble_reply(message_id, trace_id, session_id, owner, parts, rounds)
         # Save in a worker thread so the (blocking) database call doesn't freeze other streams
         await run_in_threadpool(self._save_reply, reply)
+        trace.attach_words_to_turn(question, "".join(parts))
         await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
 
         # Save first, then say "done", so a client never hears "done" about an unsaved reply

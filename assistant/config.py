@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     # exams pass (the splitter can still cut a one-request message, such as a rule-override opener plus its ask, in two).
     split_multi_part_messages: bool = False
 
+    # --- Tracing: where finished traces are sent. With no keys, nothing is sent. ---
+    langfuse_host: str = "http://localhost:3000"
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    # Also send the words (question, answer, prompts) to Langfuse. Off unless you turn it on.
+    trace_message_text: bool = False
+
     # extra="ignore": the shared .env also holds ledger-core's settings (JWT_SECRET etc.).
     # Without this, pydantic would reject them as unknown fields.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
