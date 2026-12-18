@@ -7,7 +7,7 @@ from opentelemetry.trace import Tracer
 from sqlmodel import Session
 
 from assistant.config import settings
-from assistant.services.rating_export import report_rating_to_langfuse
+from assistant.services.langfuse_scores import report_rating_to_langfuse
 from assistant.services.trace_export import tracer_provider_reporting_to_langfuse
 from assistant.auth import get_bearer_token
 from assistant.clients.ledger import LedgerClient

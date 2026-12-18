@@ -53,6 +53,10 @@ class TurnTrace:
         step.end(end_time=ended_ns)
         self._keep_for_our_tables(name, started_ns, duration_ms, dict(attributes))
 
+    # Labels the whole turn, so it can be filtered in Langfuse (for example "exam:outcomes")
+    def tag_turn(self, *tags: str) -> None:
+        self._turn_span.set_attribute("langfuse.trace.tags", list(tags))
+
     # Times the steps inside a "with" block. The block gets a dict it can add facts to as it learns them.
     # A step that raises is still recorded, marked error=True.
     @contextmanager
