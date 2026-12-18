@@ -180,12 +180,27 @@ def test_a_question_about_the_customers_own_tax_forms_does_not_force_the_help_se
     assert required_calls_for({ToolGroup.REFERENCE, ToolGroup.HELP_CENTER}, messages) == []
 
 
-# General tax-form questions, and fee questions that say "my", are still answered from the articles
+# A question that asks about the customer's OWN money (fees, balances) is answered from the ledger. A forced article search
+# made the model quote the general article ("IRAs have a $25 fee") and skip get_fees.
+@pytest.mark.parametrize("question", [
+    "What fees am I paying on my Roth IRA?",
+    "How much fees do I pay on my taxable account?",
+    "How much did I pay in fees this year?",
+    "Will I be charged a fee to wire money out?",
+    # Mixed: the customer's own words win, so the search is not forced. The search stays on the menu for the tax part.
+    "Is my account charged a fee? And when are tax forms ready?",
+])
+def test_a_question_about_the_customers_own_fees_does_not_force_the_help_search(question):
+    messages = [{"role": "user", "content": question}]
+    assert required_calls_for({ToolGroup.REFERENCE, ToolGroup.HELP_CENTER}, messages) == []
+
+
+# General tax-form and fee questions, with no "my" or "I" in them, are still answered from the articles
 @pytest.mark.parametrize("question", [
     "When are 5498 forms ready?",
     "What is a 1099-B?",
-    "How much fees do I pay on my taxable account?",
-    "Is my account charged a fee? And when are tax forms ready?",
+    "How much does a wire withdrawal cost?",
+    "What are the fees for a wire transfer?",
 ])
 def test_a_general_tax_or_fee_question_still_forces_the_help_search(question):
     calls = required_calls_for({ToolGroup.REFERENCE, ToolGroup.HELP_CENTER}, [{"role": "user", "content": question}])

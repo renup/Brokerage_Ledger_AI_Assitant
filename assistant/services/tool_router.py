@@ -111,6 +111,10 @@ def last_customer_message(messages: list[dict]) -> str:
     spoken = [m["content"] for m in messages if m["role"] == "user" and m.get("content")]
     return spoken[-1][:300] if spoken else ""
 
+# Words a customer uses when asking about their OWN money: "my fees", "do I pay", "am I paying", "will I owe".
+# The router gives these and the general "how much does a wire cost?" the same route, so the wording decides.
+OWN_MONEY_QUESTION = re.compile(r"\b(?:my|mine)\b|\b(?:do|did|am|have|will|can)\s+i\b", re.IGNORECASE)
+
 
 # Lookups our code runs BEFORE the model speaks, because the route says the answer must come from them.
 # Today: a question about how things work always searches the help center. A small model told to "search first"
@@ -125,6 +129,10 @@ def required_calls_for(groups: set[ToolGroup] | None, messages: list[dict]) -> l
     # The customer's own tax forms are in the ledger, not in the articles. With no forced search the model looks them up.
     # Only on a reference route, because that is the route that offers the tax-document lookup.
     if ToolGroup.REFERENCE in groups and OWN_TAX_FORMS.search(last_customer_message(messages)):
+        return []
+    # The customer asks about their own money (fees, balances): the ledger holds the answer, not the articles. With no
+    # forced search the model looks it up; the search stays on the menu if it needs an article too.
+    if ToolGroup.REFERENCE in groups and OWN_MONEY_QUESTION.search(last_customer_message(messages)):
         return []
     question = json.dumps({"question": last_customer_message(messages)})
     return [llm.ToolCall(id="required-help-search", name="search_help_center", arguments=question)]
