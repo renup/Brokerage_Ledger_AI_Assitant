@@ -9,6 +9,7 @@ A message labeled "one" must come out as ONE part; a message labeled "several" m
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from assistant.services.message_parts import split_message_into_parts
@@ -36,6 +37,9 @@ def find_wrong_splits(labels: list[dict]) -> tuple[list[tuple[dict, list[str]]],
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", type=Path, default=DATASET)
+    # The bars: today's counts. A change that cuts more one-request messages, or misses more several-request ones, fails.
+    parser.add_argument("--max-false-splits", type=int, default=5)
+    parser.add_argument("--max-missed-splits", type=int, default=3)
     options = parser.parse_args()
 
     labels = load_labels(options.dataset)
@@ -49,3 +53,6 @@ if __name__ == "__main__":
         print(f"MISSED SPLIT {label['id']}  {parts}")
     print(f"\nfalse splits: {len(false_splits)}/{len(one_request)} one-request messages cut")
     print(f"missed splits: {len(missed_splits)}/{len(several_requests)} several-request messages left whole")
+    too_many_wrong = len(false_splits) > options.max_false_splits or len(missed_splits) > options.max_missed_splits
+    # A non-zero exit is what makes a CI step fail
+    sys.exit(1 if too_many_wrong else 0)

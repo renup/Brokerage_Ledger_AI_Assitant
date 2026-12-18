@@ -1,0 +1,78 @@
+# Runs on every pull request and every push to main. Nothing here needs a language model:
+# the exams that run are rule checks. The model exams run on a developer's machine (see the README, "Evals in CI").
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The job only reads the code. It needs no permission to change anything on GitHub.
+permissions:
+  contents: read
+
+jobs:
+  tests-and-rule-exams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # A real Postgres, the same engine as production (the tests use real migrations, not a stand-in).
+    # The pgvector image adds the "vector" column type that help-center search needs.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-admin-password
+        ports:
+          - 5432:5432
+        # Wait until Postgres accepts logins before the steps start
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      # Throwaway passwords for a database that disappears when the job ends. Real secrets never go in this file.
+      LEDGER_CORE_DB_PASSWORD: ci-ledger-core-password
+      ASSISTANT_DB_PASSWORD: ci-assistant-password
+      # Read by psql in the "Create the databases" step
+      PGHOST: localhost
+      PGPASSWORD: ci-admin-password
+      # Points the model at a dead port. Nothing here may call a model, so an accidental call fails loudly
+      # instead of passing because a model happened to answer.
+      LLM_BASE_URL: http://127.0.0.1:9/v1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # uv installs the exact versions in uv.lock, and the Python version in .python-version
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install the packages
+        run: uv sync --frozen
+
+      # The same script docker-compose runs the first time its database starts: one login and two databases per service
+      - name: Create the databases
+        run: POSTGRES_USER=postgres bash docker/postgres/init-databases.sh
+        env:
+          POSTGRES_PASSWORD: ci-admin-password
+
+      # The tests count tokens with a small tokenizer downloaded from Hugging Face. Kept between runs, so most runs skip the download.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: huggingface-tokenizer-qwen2.5
+
+      - name: Unit and API tests
+        run: uv run pytest -q
+
+      # Exams that check rules in code, with no model. Each exits with an error if the score is below its bar.
+      - name: Figure guard exam
+        run: uv run python -m evals.run_figure_guard_eval
+
+      - name: Split exam
+        run: uv run python -m evals.run_split_eval
