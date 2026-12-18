@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends
+from collections.abc import Callable
+
+from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import StreamingResponse
 
 from assistant.auth import customer_hash, get_current_user
-from assistant.dependencies import get_chat_service
+from assistant.dependencies import get_chat_service, get_rating_reporter
 from assistant.schemas import ChatRequest, FeedbackRequest, FeedbackResponse
 from assistant.services.chat_service import ChatService
 
@@ -38,8 +40,12 @@ def chat(
 def feedback(
     session_id: str,
     body: FeedbackRequest,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     service: ChatService = Depends(get_chat_service),
+    report_rating: Callable[[str, str | None, str], None] = Depends(get_rating_reporter),
 ):
-    service.rate_reply(session_id, body.message_id, customer_hash(user["id"]), body.rating)
+    trace_id = service.rate_reply(session_id, body.message_id, customer_hash(user["id"]), body.rating)
+    # Runs after the response is sent, so the thumbs button never waits for Langfuse
+    background.add_task(report_rating, body.message_id, trace_id, body.rating)
     return FeedbackResponse(ok=True)
