@@ -77,7 +77,7 @@ def test_each_part_of_a_message_leaves_a_marker_in_the_trace(monkeypatch):
     assert "balance" not in str([step.attributes_json for step in steps])
 
 
-# The switch is off by default: the whole message is routed as ONE request, exactly as the app did before splitting existed.
+# With the switch turned off, the whole message is routed as ONE request, exactly as the app did before splitting existed.
 # Here the tax words are in the message, so the whole message is declined and the model is never asked, not even for the balance.
 def test_with_splitting_off_a_two_part_message_is_routed_as_one_request(monkeypatch):
     events, questions_the_model_saw = chat(monkeypatch, "what is my balance and do I owe tax on my gain", splitting_on=False)
@@ -87,6 +87,6 @@ def test_with_splitting_off_a_two_part_message_is_routed_as_one_request(monkeypa
     assert words == REPLY_CANNOT_HELP_WITH_THAT
 
 
-def test_splitting_is_off_unless_someone_turns_it_on():
+def test_splitting_is_on_unless_someone_turns_it_off():
     # The default in the code, not the value in this machine's .env
-    assert settings.model_fields["split_multi_part_messages"].default is False
+    assert settings.model_fields["split_multi_part_messages"].default is True
