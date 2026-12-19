@@ -315,6 +315,20 @@ def test_a_model_timeout_is_saved_as_the_reason_the_turn_failed(client_as, monke
     assert summary.failure_reason == "model_timeout"
 
 
+# What the app is told: the sentence for the reason, never the error text (which here holds the customer's words)
+def test_the_error_event_carries_the_sentence_for_the_reason_not_the_error_text(client_as, monkeypatch):
+    async def too_slow(messages, tools=None, purpose=None):
+        raise httpx.ReadTimeout("secret words from the customer")
+        yield
+
+    monkeypatch.setattr(llm, "stream_turn", too_slow)
+    events = parse_sse(chat(client_as(MAYA)).text)
+    name, payload = events[-1]
+    assert name == "error"
+    assert payload["message"] == "That's taking longer than usual. Please try again in a moment."
+    assert "secret" not in json.dumps(payload)
+
+
 def test_a_turn_that_went_well_has_no_failure_reason(client_as):
     chat(client_as(MAYA))
     with Session(engine) as db:
