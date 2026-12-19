@@ -41,6 +41,28 @@ def test_each_part_starts_with_a_part_started_event():
     assert [type(event) for event in events] == [PartStarted, Token, Token, PartStarted, Token]
 
 
+# The event says where the part sits, which route it got and whether a fixed sentence answers it
+def test_a_part_started_event_carries_its_position_and_route():
+    async def agent(messages, part_registry, context, required_calls=None, reply_when_help_finds_nothing=None):
+        yield Token("An answer.")
+
+    parts = [
+        RoutedPart(text="first", groups={ToolGroup.HELP_CENTER, ToolGroup.ACCOUNT_DATA}, fixed_sentence=None),
+        RoutedPart(text="second", groups={ToolGroup.DECLINE_REQUEST}, fixed_sentence="No."),
+    ]
+    messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "first and second"}]
+
+    async def collect():
+        return [event async for event in answer_routed_parts_in_order(parts, messages, registry, None, agent)]
+
+    started = [event for event in asyncio.run(collect()) if isinstance(event, PartStarted)]
+
+    assert started == [
+        PartStarted(position=0, route=",".join(sorted([ToolGroup.HELP_CENTER.value, ToolGroup.ACCOUNT_DATA.value])), fixed_reply=False),
+        PartStarted(position=1, route=ToolGroup.DECLINE_REQUEST.value, fixed_reply=True),
+    ]
+
+
 # The whole chat: the lookup happens in part 1, the unbacked turnaround is said in part 2, and the customer never sees it
 def test_a_ledger_lookup_in_one_part_does_not_excuse_an_unbacked_turnaround_in_the_next(monkeypatch):
     lookup = ToolRecord(id="1", name="get_withdrawals", arguments="{}", result='{"data": {"status": "pending"}}')
