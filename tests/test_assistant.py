@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -298,6 +299,28 @@ def test_a_model_failure_still_saves_a_trace_marked_error(client_as, monkeypatch
     with Session(engine) as db:
         [summary] = db.exec(select(StoredTurnTrace)).all()
     assert summary.outcome == "error"
+    assert summary.failure_reason == "unexpected_error"
+
+
+# A slow model is told apart from a dead one: the trace says WHICH, in one fixed word, never the error text
+def test_a_model_timeout_is_saved_as_the_reason_the_turn_failed(client_as, monkeypatch):
+    async def too_slow(messages, tools=None, purpose=None):
+        raise httpx.ReadTimeout("secret words from the customer")
+        yield
+
+    monkeypatch.setattr(llm, "stream_turn", too_slow)
+    chat(client_as(MAYA))
+    with Session(engine) as db:
+        [summary] = db.exec(select(StoredTurnTrace)).all()
+    assert summary.failure_reason == "model_timeout"
+
+
+def test_a_turn_that_went_well_has_no_failure_reason(client_as):
+    chat(client_as(MAYA))
+    with Session(engine) as db:
+        [summary] = db.exec(select(StoredTurnTrace)).all()
+    assert summary.outcome == "answered"
+    assert summary.failure_reason is None
 
 
 # A trace is a nice-to-have: if it cannot be saved, the customer still gets the whole answer

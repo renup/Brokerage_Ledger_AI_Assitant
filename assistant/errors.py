@@ -2,6 +2,7 @@
 # Services raise these; main.py translates them into HTTP responses in one place.
 # That keeps services reusable (a CLI or a test can use them) and routers free of try/except.
 
+import httpx
 
 # The thing asked for doesn't exist OR belongs to someone else. We deliberately use the
 # same error for both, so a caller can't discover that another customer's data exists.
@@ -22,3 +23,14 @@ class ActionAlreadyDecidedError(Exception):
 # (e.g. the transfer is no longer failed), so doing it now would be wrong
 class ActionNotPossibleError(Exception):
     pass
+
+
+# Turns whatever went wrong into one fixed word for the trace. Never the error text, because it can echo the customer's words.
+def failure_reason_for(error: Exception) -> str:
+    if isinstance(error, httpx.TimeoutException):
+        return "model_timeout"
+    if isinstance(error, httpx.ConnectError):
+        return "model_unreachable"
+    if isinstance(error, httpx.HTTPStatusError):
+        return "model_error"
+    return "unexpected_error"

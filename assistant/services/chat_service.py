@@ -1,7 +1,7 @@
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +13,7 @@ from opentelemetry.trace import NoOpTracer, Tracer
 
 from assistant.config import settings
 from assistant.database import new_session
-from assistant.errors import NotFoundError
+from assistant.errors import NotFoundError, failure_reason_for
 from assistant.models import Message
 from assistant.repositories.messages import MessageRepository
 from assistant.repositories.actions import ActionRepository
@@ -52,6 +52,17 @@ class PendingAnnouncements:
     proposals: list[ProposalOut] = field(default_factory=list)
     # Names of the help-center articles the search returned: the app shows them as sources
     article_names: list[str] = field(default_factory=list)
+
+
+# What one turn builds up while it streams, so the helper methods can share it: the words sent to the customer, the
+# lookup rounds (saved with the reply), the route, and how the turn ended.
+@dataclass
+class TurnProgress:
+    parts: list[str] = field(default_factory=list)
+    rounds: list[ToolRound] = field(default_factory=list)
+    route: str = ""
+    # "answered", "stopped_by_guard" or "error"
+    outcome: str = "answered"
 
 
 # Reads the system prompt file the first time it is needed, then reuses it
@@ -120,95 +131,114 @@ class ChatService:
         question = messages[-1]["content"]
         # Model calls made while handling this message record themselves into this trace
         current_turn.set(trace)
-        outcome = "answered"
-        route = ""
-
-        # Notes how long the customer waited for the first word. Called before each word is released, but records only once.
-        def note_first_word():
-            if not any(span.name == "first_word" for span in trace.spans):
-                trace.add_step_that_ended("first_word", trace.total_ms())
-
+        progress = TurnProgress()
         # Filled by the tools while they run, announced to the app after each round
         pending = PendingAnnouncements()
         context = self._build_tool_context(session_id, owner, pending, messages)
+        guard = self._guard_trusting_what_was_said(messages)
 
-        guard = AnswerGuard()
-        # What the customer and the assistant already said counts as trusted: an answer may repeat a figure they wrote
-        for message in messages:
-            if message["role"] in ("user", "assistant"):
-                guard.trust_figures_in(str(message.get("content") or ""))
-
-        parts = []
-        # Each round of lookups the agent reports. Saved with the reply so later turns know the real ids.
-        rounds = []
         try:
-            help_search = self._help_search_function_for_tools([])
-            # Switched off: the whole message is one request, routed exactly as before splitting existed.
-            # Switched on: cut it into its separate requests and route each (usually there is just one).
-            with trace.timed_step("route") as facts:
-                if settings.split_multi_part_messages:
-                    routed_parts = await split_and_route_message(self.router, messages, self.registry, help_search)
-                else:
-                    routed_parts = [await route_message_as_one_request(self.router, messages, self.registry, help_search)]
-                route = ",".join(sorted({group.value for part in routed_parts for group in (part.groups or ())}))
-                facts["groups"] = route
-            # Then answer the parts in order: a request with one part is answered exactly as before (that part's tools, one agent run)
-            events = answer_routed_parts_in_order(routed_parts, messages, self.registry, context)
-            # The events are the same kinds run_agent reports: words for the customer, "a tool is running", and a finished round of lookups
-            async for event in events:
-                if isinstance(event, ToolStarted):
-                    # Lets the app show "Checking your account…" while the tool works
-                    yield sse("tool", {"name": event.name})
-                elif isinstance(event, PartStarted):
-                    # The part before is finished: check whatever it left unfinished under ITS rules, then start fresh
-                    for safe_text in guard.release_unfinished_sentence():
-                        parts.append(safe_text)
-                        note_first_word()
-                        yield sse("token", {"text": safe_text})
-                    # A marker in the timeline: where this part begins and the route it got. The tool steps after it belong to it.
-                    trace.add_step_that_ended("part", 0, position=event.position, route=event.route, fixed_reply=event.fixed_reply)
-                    guard.start_next_part()
-                elif isinstance(event, ToolRound):
-                    # Kept so we can save it with the reply
-                    rounds.append(event)
-                    # Ledger results back the figures in an answer. Help passages do NOT: a poisoned passage
-                    # would vouch for its own fake figure.
-                    for record in event.records:
-                        trace.add_step_that_ended(f"tool:{record.name}", record.duration_ms, error="error" in json.loads(record.result))
-                        if record.name != "search_help_center":
-                            guard.trust_figures_in(record.result)
-                            guard.stop_checking_turnarounds_for_this_answer()
-                    for announcement in self._announcements_after_round(pending):
-                        yield announcement
-                else:
-                    for safe_text in guard.release_completed_sentences(event.text):
-                        parts.append(safe_text)
-                        note_first_word()
-                        yield sse("token", {"text": safe_text})
-            for safe_text in guard.release_unfinished_sentence():
-                parts.append(safe_text)
-                note_first_word()
-                yield sse("token", {"text": safe_text})
-            if guard.stopped_because:
-                outcome = "stopped_by_guard"
-                trace.add_step_that_ended("answer_guard", 0, stopped_because=guard.stopped_because)
-        except Exception:
+            async for event_text in self._answer_and_announce(messages, trace, context, pending, guard, progress):
+                yield event_text
+        except Exception as error:
             # Log the real cause for us; tell the client only something safe
             logger.exception("Model call failed (trace_id=%s)", trace_id)
-            outcome = "error"
-            trace.attach_words_to_turn(question, "".join(parts))
-            await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
+            trace.attach_words_to_turn(question, "".join(progress.parts))
+            await run_in_threadpool(
+                self._save_trace, trace, session_id, owner, progress.route, "error", failure_reason_for(error)
+            )
             yield sse("error", {"message": "The assistant is unavailable right now. Please try again"})
             return
 
-        reply = self._assemble_reply(message_id, trace_id, session_id, owner, parts, rounds)
+        reply = self._assemble_reply(message_id, trace_id, session_id, owner, progress.parts, progress.rounds)
         # Save in a worker thread so the (blocking) database call doesn't freeze other streams
         await run_in_threadpool(self._save_reply, reply)
-        trace.attach_words_to_turn(question, "".join(parts))
-        await run_in_threadpool(self._save_trace, trace, session_id, owner, route, outcome)
+        trace.attach_words_to_turn(question, "".join(progress.parts))
+        await run_in_threadpool(self._save_trace, trace, session_id, owner, progress.route, progress.outcome)
 
         # Save first, then say "done", so a client never hears "done" about an unsaved reply
         yield sse("done", {"message_id": message_id, "trace_id": trace_id})
+
+    # The answer guard for this turn. What the customer and the assistant already said counts as trusted:
+    # an answer may repeat a figure they wrote.
+    def _guard_trusting_what_was_said(self, messages: list[dict]) -> AnswerGuard:
+        guard = AnswerGuard()
+        for message in messages:
+            if message["role"] in ("user", "assistant"):
+                guard.trust_figures_in(str(message.get("content") or ""))
+        return guard
+
+    # Routes the message, then answers its parts in order, yielding ready-to-send SSE text. What the turn needs
+    # afterwards (the words, the lookup rounds, the route, how it ended) is written into "progress".
+    async def _answer_and_announce(
+            self, messages: list[dict], trace: TurnTrace, context: ToolContext,
+            pending: PendingAnnouncements, guard: AnswerGuard, progress: "TurnProgress",
+    ) -> AsyncIterator[str]:
+        routed_parts = await self._route_into_parts(messages, trace, progress)
+        # Then answer the parts in order: a request with one part is answered exactly as before (that part's tools, one agent run)
+        events = answer_routed_parts_in_order(routed_parts, messages, self.registry, context)
+        # The events are the same kinds run_agent reports: words for the customer, "a tool is running", and a finished round of lookups
+        async for event in events:
+            if isinstance(event, ToolStarted):
+                # Lets the app show "Checking your account…" while the tool works
+                yield sse("tool", {"name": event.name})
+            elif isinstance(event, PartStarted):
+                # The part before is finished: check whatever it left unfinished under ITS rules, then start fresh
+                for event_text in self._release_words(guard.release_unfinished_sentence(), trace, progress):
+                    yield event_text
+                # A marker in the timeline: where this part begins and the route it got. The tool steps after it belong to it.
+                trace.add_step_that_ended("part", 0, position=event.position, route=event.route, fixed_reply=event.fixed_reply)
+                guard.start_next_part()
+            elif isinstance(event, ToolRound):
+                for event_text in self._record_finished_round(event, trace, guard, pending, progress):
+                    yield event_text
+            else:
+                for event_text in self._release_words(guard.release_completed_sentences(event.text), trace, progress):
+                    yield event_text
+        for event_text in self._release_words(guard.release_unfinished_sentence(), trace, progress):
+            yield event_text
+        if guard.stopped_because:
+            progress.outcome = "stopped_by_guard"
+            trace.add_step_that_ended("answer_guard", 0, stopped_because=guard.stopped_because)
+
+    # Switched off: the whole message is one request, routed exactly as before splitting existed.
+    # Switched on: cut it into its separate requests and route each (usually there is just one).
+    # Writes the route into "progress" and times the step in the trace.
+    async def _route_into_parts(self, messages: list[dict], trace: TurnTrace, progress: "TurnProgress") -> list:
+        help_search = self._help_search_function_for_tools([])
+        with trace.timed_step("route") as facts:
+            if settings.split_multi_part_messages:
+                routed_parts = await split_and_route_message(self.router, messages, self.registry, help_search)
+            else:
+                routed_parts = [await route_message_as_one_request(self.router, messages, self.registry, help_search)]
+            progress.route = ",".join(sorted({group.value for part in routed_parts for group in (part.groups or ())}))
+            facts["groups"] = progress.route
+        return routed_parts
+
+    # Words the guard let through: kept for the saved reply, the first one timed, and each sent to the app as a token event
+    def _release_words(self, safe_texts: list[str], trace: TurnTrace, progress: "TurnProgress") -> Iterator[str]:
+        for safe_text in safe_texts:
+            progress.parts.append(safe_text)
+            # Notes how long the customer waited for the first word: recorded once, on the first word released
+            if not any(span.name == "first_word" for span in trace.spans):
+                trace.add_step_that_ended("first_word", trace.total_ms())
+            yield sse("token", {"text": safe_text})
+
+    # A finished round of lookups: kept so it can be saved with the reply, timed in the trace, its figures trusted by
+    # the guard, and whatever the tools produced announced to the app.
+    def _record_finished_round(
+            self, event: ToolRound, trace: TurnTrace, guard: AnswerGuard, pending: PendingAnnouncements,
+            progress: "TurnProgress",
+    ) -> list[str]:
+        progress.rounds.append(event)
+        # Ledger results back the figures in an answer. Help passages do NOT: a poisoned passage
+        # would vouch for its own fake figure.
+        for record in event.records:
+            trace.add_step_that_ended(f"tool:{record.name}", record.duration_ms, error="error" in json.loads(record.result))
+            if record.name != "search_help_center":
+                guard.trust_figures_in(record.result)
+                guard.stop_checking_turnarounds_for_this_answer()
+        return self._announcements_after_round(pending)
 
     # Gives the tools everything they need to reach the outside world: the ledger, and one function each
     # for saving a proposal, handing off to a person and searching the help center. The two that
@@ -254,11 +284,11 @@ class ChatService:
 
     # Saved in its own session, like the reply. A trace that cannot be saved is logged and dropped:
     # it must never stop a customer getting an answer.
-    def _save_trace(self, trace: TurnTrace, session_id: str, owner: str, route: str, outcome: str) -> None:
+    def _save_trace(self, trace: TurnTrace, session_id: str, owner: str, route: str, outcome: str, failure_reason: str | None = None) -> None:
         # Closes the turn span, even if saving the rows then fails
         trace.end_turn()
         try:
-            summary, spans = rows_for_saving(trace,session_id, owner, route, outcome)
+            summary, spans = rows_for_saving(trace,session_id, owner, route, outcome, failure_reason)
             with self.session_factory() as db:
                 TraceRepository(db).add(summary, spans)
                 db.commit()

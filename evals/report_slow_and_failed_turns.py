@@ -14,7 +14,7 @@ from assistant.database import engine
 # Run:  uv run python -m evals.report_slow_and_failed_turns --hours 24 --top 10
 def slowest_turns(db: Session, since: datetime, how_many: int) -> list[tuple]:
     return list(db.execute(text("""
-        select t.trace_id, t.created_at, t.route, t.total_ms, t.outcome,
+        select t.trace_id, t.created_at, t.route, t.total_ms, t.outcome, t.failure_reason,
                (select s.name from trace_spans s where s.trace_id = t.trace_id order by s.duration_ms desc limit 1)
         from turn_traces t
         where t.created_at >= :since
@@ -25,7 +25,7 @@ def slowest_turns(db: Session, since: datetime, how_many: int) -> list[tuple]:
 
 def failed_or_stopped_turns(db: Session, since: datetime) -> list[tuple]:
     return list(db.execute(text("""
-        select t.trace_id, t.created_at, t.route, t.total_ms, t.outcome,
+        select t.trace_id, t.created_at, t.route, t.total_ms, t.outcome, t.failure_reason,
                (select s.name from trace_spans s where s.trace_id = t.trace_id order by s.duration_ms desc limit 1)
         from turn_traces t
         where t.created_at >= :since and t.outcome in ('error', 'stopped_by_guard')
@@ -38,10 +38,10 @@ def print_rows(title: str, rows: list[tuple]) -> None:
     if not rows:
         print("  none")
         return
-    print(f"  {'trace id':<38}{'when (UTC)':<18}{'route':<32}{'ms':>7}  {'outcome':<18}slowest step")
-    for trace_id, created_at, route, total_ms, outcome, slowest_step in rows:
+    print(f"  {'trace id':<38}{'when (UTC)':<18}{'route':<32}{'ms':>7}  {'outcome':<18}{'why':<19}slowest step")
+    for trace_id, created_at, route, total_ms, outcome, failure_reason, slowest_step in rows:
         print(
-            f"  {trace_id:<38}{created_at:%m-%d %H:%M:%S}   {route or '-':<32}{total_ms:>7}  {outcome:<18}{slowest_step or '-'}"
+            f"  {trace_id:<38}{created_at:%m-%d %H:%M:%S}   {route or '-':<32}{total_ms:>7}  {outcome:<18}{failure_reason or '-':<19}{slowest_step or '-'}"
         )
 
 

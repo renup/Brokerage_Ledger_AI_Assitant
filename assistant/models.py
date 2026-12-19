@@ -131,6 +131,7 @@ class StoredTurnTrace(SQLModel, table=True):
     total_ms: int
     # "answered", "stopped_by_guard" or "error"
     outcome: str
+    failure_reason: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
 
 
