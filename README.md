@@ -84,7 +84,7 @@ The order is deliberate. The assistant needs account data before it can answer q
 | 5. Account answers | Done: all 14 tools (10 read-only, including a withdrawal-eligibility check whose rules live in ledger-core and the help-center search; three propose-only: retry a failed transfer, cancel a pending withdrawal, update the legal name; and a human hand-off that logs the request with a reference number), an agent loop, saved lookups for follow-up questions, tool-choice evals, and the approval flow behind it (proposals, approve and reject with 24 hour expiry and double-tap protection, an append-only audit log, and `GET /actions`, `POST /actions/{id}/approve`, `POST /actions/{id}/reject`, `GET /activity`) |
 | 6. Help center (RAG) | Done, apart from hybrid ranking: six articles split by heading into passages, embedded with `nomic-embed-text` and stored in Postgres with pgvector; fingerprinted indexing that only re-embeds changed passages; a measured relevance cut-off; the search runs in code whenever the router says a message is a how-things-work question; retrieval and answer-quality evals; a `sources` event naming the article(s) a help answer came from; a passage judge (one short model call that keeps only the nearby passages that really answer the question); a keyword-search column and query (Postgres full-text) ready for hybrid ranking, not used yet |
 | 7. Safety layer | Done: help passages are screened for planted instructions before they are stored; an answer guard checks every sentence before the customer sees it (links, requests for secrets, figures and codes nobody backs, turnaround times, personal tax claims); a decline route and a third-party route answer with a fixed sentence from code; a fixed reply when the help center has nothing; jailbreak, injection and screening exams |
-| 7B. Multi-agent | In progress. A message with several requests is cut into parts, a model judges whether they are separate requests, and each is routed and answered in order (switch `SPLIT_MULTI_PART_MESSAGES`, off by default). Not started: the LangGraph wrap, the critic, a durable pause for approval. See [chapter 10](#chapter-10--two-requests-in-one-message) |
+| 7B. Multi-agent | In progress. A message with several requests is cut into parts, a model judges whether they are separate requests, and each is routed and answered in order (switch `SPLIT_MULTI_PART_MESSAGES`, on by default). Not started: the LangGraph wrap, the critic, a durable pause for approval. See [chapter 10](#chapter-10--two-requests-in-one-message) |
 | 8. iPhone app | In progress. Built: login, streaming chat, thumbs up and down on answers, proposal cards with approve and reject confirmed by Face ID or the phone passcode, and a Developer mode (recent turns, per-turn timeline of steps and model calls). Not built: the Home screen, the Activity screen, the agent view in Developer mode |
 | 11. Monitoring | In progress. Built: a trace per chat turn (OpenTelemetry) sent to a self-hosted Langfuse, token counts and timings per step, customer ratings as scores, four exams recorded with pass or fail scores. Not built: alerts, fallbacks, a per-agent trace (no agent team yet) |
 | 12. Package and ship | In progress. Built: Docker Compose for Postgres, GitHub Actions running the tests and the no-model exams on every pull request. Not built: the runbook, a cloud deployment |
@@ -329,7 +329,7 @@ flowchart TD
   G --> C["Customer sees it"]
 ```
 
-Switch: `SPLIT_MULTI_PART_MESSAGES`, off by default. Off means the whole message is routed as one request.
+Switch: `SPLIT_MULTI_PART_MESSAGES`, on by default. Off means the whole message is routed as one request.
 
 | Piece | File | Job |
 |---|---|---|
@@ -490,7 +490,7 @@ Ollama unloads an idle model after 5 minutes, and loading the chat model takes a
 
 - `MODEL_KEEP_ALIVE` (default `1h`, in `.env`): at start-up the assistant loads the chat and embedding models in the background and asks Ollama to keep them for this long. If Ollama is down it only logs a warning. This applies to that one request.
 
-- `SPLIT_MULTI_PART_MESSAGES` (default `false`, in `.env`): when `true`, a message with several requests is cut into parts and each part is routed and answered in order. Off by default until the splitting exams pass; with it off the whole message is routed as one request.
+- `SPLIT_MULTI_PART_MESSAGES` (default `true`, in `.env`): when `true`, a message with several requests is cut into parts and each part is routed and answered in order. On by default since the splitting gate passed (jailbreak and injection results are the same with it on or off); with it off the whole message is routed as one request.
 
 - `OLLAMA_KEEP_ALIVE` on the Ollama server itself: every later request resets the timer to the server's own default, so set it to the same value. It applies to every model on that Ollama, then restart Ollama. For the menu-bar app: `launchctl setenv OLLAMA_KEEP_ALIVE 1h`, then quit and reopen Ollama. For a terminal: `OLLAMA_KEEP_ALIVE=1h ollama serve`. Use `30m` if memory is tight (the two models take about 7 GB).
 
