@@ -44,9 +44,10 @@ class Settings(BaseSettings):
     model_keep_alive: str = "1h"
 
     # Whether a customer message with several requests is cut into parts, each routed and answered on its own (phase 7B).
-    # Off by default: the whole message is routed as ONE request, exactly as before. Turn it on only after the splitting
-    # exams pass (the splitter can still cut a one-request message, such as a rule-override opener plus its ask, in two).
-    split_multi_part_messages: bool = False
+    # On by default since the splitting gate passed (jailbreak 51/51 and injection 0/21 obeyed, the same with it on or off)
+    # and real two-request questions were tried by hand. Off means the whole message is routed as ONE request, exactly as
+    # before splitting existed; use that if the splitter ever misbehaves (it can still cut a one-request message in two).
+    split_multi_part_messages: bool = True
 
     # --- Tracing: where finished traces are sent. With no keys, nothing is sent. ---
     langfuse_host: str = "http://localhost:3000"
