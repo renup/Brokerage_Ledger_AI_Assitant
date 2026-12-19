@@ -34,3 +34,12 @@ def failure_reason_for(error: Exception) -> str:
     if isinstance(error, httpx.HTTPStatusError):
         return "model_error"
     return "unexpected_error"
+
+
+# The sentence the customer sees for each fixed failure word. Never the error text: it can echo their words.
+def customer_message_for(failure_reason: str) -> str:
+    if failure_reason == "model_timeout":
+        return "That's taking longer than usual. Please try again in a moment."
+    if failure_reason in ("model_unreachable", "model_error"):
+        return "The assistant is unavailable right now. Please try again shortly."
+    return "Something went wrong on our side. Please try again."

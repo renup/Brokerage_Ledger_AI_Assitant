@@ -13,7 +13,7 @@ from opentelemetry.trace import NoOpTracer, Tracer
 
 from assistant.config import settings
 from assistant.database import new_session
-from assistant.errors import NotFoundError, failure_reason_for
+from assistant.errors import NotFoundError, customer_message_for, failure_reason_for
 from assistant.models import Message
 from assistant.repositories.messages import MessageRepository
 from assistant.repositories.actions import ActionRepository
@@ -147,7 +147,7 @@ class ChatService:
             await run_in_threadpool(
                 self._save_trace, trace, session_id, owner, progress.route, "error", failure_reason_for(error)
             )
-            yield sse("error", {"message": "The assistant is unavailable right now. Please try again"})
+            yield sse("error", {"message": customer_message_for(failure_reason_for(error))})
             return
 
         reply = self._assemble_reply(message_id, trace_id, session_id, owner, progress.parts, progress.rounds)
