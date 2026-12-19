@@ -30,6 +30,11 @@ struct TurnDetailView: View {
                     }
                     
                 }
+                
+                if !viewModel.parts.isEmpty {
+                    PartsList(parts: viewModel.parts)
+                }
+                
                 if viewModel.state.isInProgress {
                     ProgressView()
                 }
@@ -43,6 +48,29 @@ struct TurnDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await viewModel.loadTurn()
+        }
+    }
+}
+
+// A message with several requests: each part with its route and the lookups that ran for it
+struct PartsList: View {
+    let parts: [TurnPart]
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Parts of this message").font(.caption).foregroundStyle(.secondary)
+            ForEach(parts) { part in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Part \(part.position + 1) . \(part.route.isEmpty ? "no route" : part.route)")
+                        .font(.subheadline.weight(.medium))
+                    if part.answeredByFixedSentence {
+                        Text("Answered with a fixed sentence, No model call").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(part.steps) { step in
+                        Text("\(step.title) . \(DurationText.shortText(milliseconds: step.durationMilliseconds))").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 }

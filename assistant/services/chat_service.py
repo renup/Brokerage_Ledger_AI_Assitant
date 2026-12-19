@@ -165,6 +165,8 @@ class ChatService:
                         parts.append(safe_text)
                         note_first_word()
                         yield sse("token", {"text": safe_text})
+                    # A marker in the timeline: where this part begins and the route it got. The tool steps after it belong to it.
+                    trace.add_step_that_ended("part", 0, position=event.position, route=event.route, fixed_reply=event.fixed_reply)
                     guard.start_next_part()
                 elif isinstance(event, ToolRound):
                     # Kept so we can save it with the reply

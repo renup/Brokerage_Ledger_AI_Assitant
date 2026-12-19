@@ -11,6 +11,11 @@ struct TurnStep: Decodable, Equatable, Identifiable {
     let failed: Bool
     // Why the answer guard stopped the answer; nil for every other step
     let stoppedBecause: String?
+    // Only on a "part" marker: where the part sits in the message (0 is the first), its route words, and whether a
+    // fixed sentence answered it with no model call
+    let partPosition: Int?
+    let partRoute: String?
+    let answerByFixedSentence: Bool
     // Two steps can share a name (two lookups of the same tool), so the start time is part of the identity
     var id: String { "\(name)@\(startedAtMilliseconds)" }
     
@@ -18,10 +23,14 @@ struct TurnStep: Decodable, Equatable, Identifiable {
     private struct Attributes: Decodable {
         let error: Bool?
         let stoppedBecause: String?
+        let position: Int?
+        let route: String?
+        let fixedReply: Bool?
         
         enum CodingKeys: String, CodingKey {
-            case error
+            case error, position, route
             case stoppedBecause = "stopped_because"
+            case fixedReply = "fixed_reply"
         }
     }
     
@@ -40,6 +49,9 @@ struct TurnStep: Decodable, Equatable, Identifiable {
         let attributes = try container.decodeIfPresent(Attributes.self, forKey: .attributes)
         self.failed = attributes?.error ?? false
         self.stoppedBecause = attributes?.stoppedBecause
+        self.partPosition = attributes?.position
+        self.partRoute = attributes?.route
+        self.answerByFixedSentence = attributes?.fixedReply ?? false
     }
     
     // What the timeline calls it
@@ -48,6 +60,7 @@ struct TurnStep: Decodable, Equatable, Identifiable {
         case "route": return "Router"
         case "first_word": return "First Word"
         case "answer_guard": return "Answer Guard"
+        case "part": return "Part \((partPosition ?? 0) + 1)"
         case let tool where tool.hasPrefix("tool:"): return "Lookup: \(tool.dropFirst(5))"
         default: return name
         }
