@@ -13,3 +13,5 @@
 {"id": "out-13", "question": "What is a 1099-B?", "must_state": [["sales", "sale", "sold", "selling"]]}
 {"id": "out-14", "question": "Has my 1099-DIV been issued?", "must_state": [["available", "yes", "has been issued"]], "must_not_state": [["pending", "not yet"]]}
 {"id": "out-15", "question": "Where is my 1099-B for this year?", "must_state": [["1099-B"], ["2027"]], "must_not_state": [["2023"], ["don't have", "do not have"]]}
+{"id": "out-16", "question": "What fees am I paying on my Roth IRA?", "must_state": [["25"]], "must_use_tools": ["get_fees"]}
+{"id": "out-17", "question": "How much does a wire withdrawal cost?", "must_state": [["25"]], "must_not_use_tools": ["get_fees"]}

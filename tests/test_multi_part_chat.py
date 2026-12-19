@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from assistant import llm
@@ -10,7 +12,7 @@ from assistant.services.chat_service import ChatService
 from assistant.services.tool_router import last_customer_message
 from assistant.tools.base import ToolGroup
 from tests.test_action_service import FakeLedger
-from tests.test_assistant import MAYA, parse_sse
+from tests.test_assistant import MAYA, parse_sse, saved_trace
 
 
 # Stands in for the model-based router: a balance request goes to the account lookup; a tax request goes to the tax-form
@@ -61,6 +63,18 @@ def test_a_two_part_message_gets_both_answers_in_one_reply(monkeypatch):
     # One reply: a single "done" at the end
     assert [name for name, _ in events].count("done") == 1
     assert events[-1][0] == "done"
+
+
+# Each part leaves a "part" marker in the saved trace: its position and route words, and no words of the customer's
+def test_each_part_of_a_message_leaves_a_marker_in_the_trace(monkeypatch):
+    events, _ = chat(monkeypatch, "what is my balance and do I owe tax on my gain", splitting_on=True)
+    trace_id = events[-1][1]["trace_id"]
+
+    _, steps = saved_trace(trace_id)
+    markers = [json.loads(step.attributes_json) for step in sorted(steps, key=lambda step: step.started_at_ms) if step.name == "part"]
+
+    assert [(m["position"], m["route"], m["fixed_reply"]) for m in markers] == [(0, "account", False), (1, "decline", True)]
+    assert "balance" not in str([step.attributes_json for step in steps])
 
 
 # The switch is off by default: the whole message is routed as ONE request, exactly as the app did before splitting existed.

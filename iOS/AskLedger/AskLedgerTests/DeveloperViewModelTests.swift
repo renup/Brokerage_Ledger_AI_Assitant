@@ -130,6 +130,59 @@ struct DeveloperViewModelTests {
         #expect(try Data(json.utf8).decoded(as: RecentTurn.self).question == "What is a 1099-B?")
     }
 
+    // ---- the parts of a message ----
+    
+    // A turn whose steps are the given JSON objects
+    private func detail(steps: String) throws -> TurnDetail {
+        let json = """
+        {"trace_id": "t1", "session_id": "s1", "route": "account,decline", "outcome": "answered",
+         "total_ms": 10000, "created_at": "2026-12-11T19:28:41.734736Z", "steps": [\(steps)]}
+        """
+        return try Data(json.utf8).decoded(as: TurnDetail.self)
+    }
+    
+    private let twoPartSteps = """
+        {"name": "route", "started_at_ms": 0, "duration_ms": 500, "attributes": {}},
+        {"name": "part", "started_at_ms": 600, "duration_ms": 0, "attributes": {"position": 0, "route": "account", "fixed_reply": false}},
+        {"name": "tool:get_accounts", "started_at_ms": 600, "duration_ms": 40, "attributes": {"error": false}},
+        {"name": "part", "started_at_ms": 5000, "duration_ms": 0, "attributes": {"position": 1, "route": "decline", "fixed_reply": true}}
+        """
+    
+    @Test func eachPartMarkerStartsAPartWithItsOwnLookups() throws {
+        let parts = TurnParts.parts(in: try detail(steps: twoPartSteps).steps)
+        #expect(parts.map(\.route) == ["account", "decline"])
+        #expect(parts.map(\.answeredByFixedSentence) == [false, true])
+        // The lookup on the same millisecond as its marker still belongs to that part
+        #expect(parts[0].steps.map(\.name) == ["tool:get_accounts"])
+        #expect(parts[1].steps.isEmpty)
+    }
+    
+    @Test func aMessageWithSeveralPartsShowsThemOnTheTurnScreen() async throws {
+        let service = FakeTracesService()
+        service.detailReply = .success(try detail(steps: twoPartSteps))
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadTurn()
+        #expect(model.parts.count == 2)
+    }
+    
+    @Test func aMessageWithOnePartNeedsNoBreakdown() async throws {
+        let oneMarker = """
+        {"name": "part", "started_at_ms": 600, "duration_ms": 0, "attributes": {"position": 0, "route": "account", "fixed_reply": false}},
+        {"name": "tool:get_accounts", "started_at_ms": 600, "duration_ms": 40, "attributes": {"error": false}}
+        """
+        let service = FakeTracesService()
+        service.detailReply = .success(try detail(steps: oneMarker))
+        let model = TurnDetailViewModel(traceId: "t1", tracesService: service, accessToken: "t", onLoginExpired: {})
+        await model.loadTurn()
+        #expect(model.parts.isEmpty)
+    }
+    
+    // A marker has no length, so it must not be drawn as a bar in the timeline
+    @Test func aPartMarkerIsNotATimelineBar() throws {
+        let bars = TimelineLayout.bars(for: try detail(steps: twoPartSteps).steps, totalMilliseconds: 10000)
+        #expect(bars.map(\.step.name) == ["route", "tool:get_accounts"])
+    }
+    
     @Test func aTurnThatCannotBeLoadedShowsAMessage() async {
         let model = TurnDetailViewModel(traceId: "t1", tracesService: FakeTracesService(), accessToken: "t", onLoginExpired: {})
         await model.loadTurn()

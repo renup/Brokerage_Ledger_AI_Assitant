@@ -18,7 +18,7 @@ enum TimelineLayout {
     static func bars(for steps:[TurnStep], totalMilliseconds: Int) -> [TimelineBar] {
         guard totalMilliseconds > 0 else { return [] }
         let total = Double(totalMilliseconds)
-        return steps.filter { $0.name != "first_word" }.map {step in
+        return steps.filter { $0.name != "first_word" && $0.name != "part" }.map {step in
             let start = min(max(Double(step.startedAtMilliseconds) / total, 0), 1)
             // Never past the right edge: a bar that starts late and runs long is cut at the end of the turn
             let width = min(max(Double(step.durationMilliseconds) / total, minimumWidth), 1 - start)

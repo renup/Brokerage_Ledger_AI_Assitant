@@ -15,7 +15,11 @@ PART_SEPARATOR = "\n\n"
 # uses it to give every part its own answer checks.
 @dataclass(frozen=True)
 class PartStarted:
-    pass
+    # Where this part sits in the message (0 is the first), the route words it got ("account,help"), and whether a
+    # fixed sentence answers it with no model call. Facts only, never the customer's words.
+    position: int = 0
+    route: str = ""
+    fixed_reply: bool = False
 
 
 # Answers a customer's parts one after another and streams the events as run_agent does, so the chat can treat a
@@ -36,7 +40,11 @@ async def answer_routed_parts_in_order(
     for position, part in enumerate(routed_parts):
         if position > 0:
             yield Token(PART_SEPARATOR)
-        yield PartStarted()
+        yield PartStarted(
+            position=position,
+            route=",".join(sorted(group.value for group in (part.groups or ()))),
+            fixed_reply=bool(part.fixed_sentence),
+        )
         part_messages = [*earlier_messages, *answered_so_far, {"role": "user", "content": part.text}]
         if part.fixed_sentence:
             events = fixed_reply_only(part.fixed_sentence)

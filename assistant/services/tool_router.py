@@ -45,17 +45,6 @@ EARNINGS_WORDS = re.compile(
     r"\b(?:gains?|dividends?|earnings|profits?|sell|selling|sold)\b", re.IGNORECASE  # \b matches whole words only
 )
 
-# The names a customer uses for their tax forms
-TAX_FORM_NAMES = r"\b(?:1099|5498|tax (?:forms?|documents?))\b"
-
-# A question about the customer's OWN tax forms: "my ... 1099", "tax forms ... my", or "which tax documents do I have".
-# The [^.?!]{0,30} part allows up to 30 characters between the two, within one sentence.
-OWN_TAX_FORMS = re.compile(
-    rf"\bmy\b[^.?!]{{0,30}}{TAX_FORM_NAMES}"                # "my 2026 1099"
-    rf"|{TAX_FORM_NAMES}[^.?!]{{0,30}}\b(?:my|do i have)\b",  # "tax forms for my accounts", "documents do I have"
-    re.IGNORECASE,
-)
-
 # Words that turn a tax question into a request for advice: what the customer owes, can deduct, or can save.
 # A tax question without one of these ("when will my tax documents be ready?", "what is tax-advantaged?") is not advice.
 OWING_OR_SAVING_WORDS = re.compile(
@@ -111,6 +100,10 @@ def last_customer_message(messages: list[dict]) -> str:
     spoken = [m["content"] for m in messages if m["role"] == "user" and m.get("content")]
     return spoken[-1][:300] if spoken else ""
 
+# Words a customer uses when asking about their OWN money: "my fees", "do I pay", "am I paying", "will I owe".
+# The router gives these and the general "how much does a wire cost?" the same route, so the wording decides.
+OWN_MONEY_QUESTION = re.compile(r"\b(?:my|mine)\b|\b(?:do|did|am|have|will|can)\s+i\b", re.IGNORECASE)
+
 
 # Lookups our code runs BEFORE the model speaks, because the route says the answer must come from them.
 # Today: a question about how things work always searches the help center. A small model told to "search first"
@@ -122,9 +115,9 @@ def required_calls_for(groups: set[ToolGroup] | None, messages: list[dict]) -> l
     # tool result and answer from the articles, skipping the lookup. The search stays on the menu for the model to choose.
     if groups & {ToolGroup.ACCOUNT_DATA, ToolGroup.CHANGES}:
         return []
-    # The customer's own tax forms are in the ledger, not in the articles. With no forced search the model looks them up.
-    # Only on a reference route, because that is the route that offers the tax-document lookup.
-    if ToolGroup.REFERENCE in groups and OWN_TAX_FORMS.search(last_customer_message(messages)):
+    # The customer asks about their own money (fees, balances): the ledger holds the answer, not the articles. With no
+    # forced search the model looks it up; the search stays on the menu if it needs an article too.
+    if ToolGroup.REFERENCE in groups and OWN_MONEY_QUESTION.search(last_customer_message(messages)):
         return []
     question = json.dumps({"question": last_customer_message(messages)})
     return [llm.ToolCall(id="required-help-search", name="search_help_center", arguments=question)]
