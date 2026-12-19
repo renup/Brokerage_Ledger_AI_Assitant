@@ -102,6 +102,34 @@ struct DeveloperViewModelTests {
         #expect(model.firstWordPosition == 0.5)
     }
     
+    // ---- the customer's words ----
+
+    @Test func theQuestionAndTheAnswerAreReadFromTheServer() throws {
+        let json = """
+        {"trace_id": "t1", "session_id": "s1", "route": "account", "outcome": "answered",
+         "total_ms": 10000, "created_at": "2026-12-11T19:28:41.734736Z",
+         "question": "Where is my withdrawal?", "answer": "It arrives tomorrow.", "steps": []}
+        """
+        let loaded = try Data(json.utf8).decoded(as: TurnDetail.self)
+        #expect(loaded.turn.question == "Where is my withdrawal?")
+        #expect(loaded.answer == "It arrives tomorrow.")
+    }
+
+    // Older servers, and turns whose messages are gone, send no words: the turn still loads
+    @Test func aTurnWithNoWordsStillLoads() throws {
+        let loaded = try detail()
+        #expect(loaded.turn.question == nil)
+        #expect(loaded.answer == nil)
+    }
+
+    @Test func aListedTurnCarriesItsQuestion() throws {
+        let json = """
+        {"trace_id": "a", "session_id": "s1", "route": "help", "outcome": "answered",
+         "total_ms": 900, "created_at": "2026-12-11T19:28:41.734736Z", "question": "What is a 1099-B?"}
+        """
+        #expect(try Data(json.utf8).decoded(as: RecentTurn.self).question == "What is a 1099-B?")
+    }
+
     // ---- the parts of a message ----
     
     // A turn whose steps are the given JSON objects

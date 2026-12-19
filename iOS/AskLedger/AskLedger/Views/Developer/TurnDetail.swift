@@ -4,13 +4,15 @@ import Foundation
 struct TurnDetail: Decodable, Equatable {
     let turn: RecentTurn
     let steps: [TurnStep]
+    let answer: String?
     
     enum CodingKeys: String, CodingKey {
-        case steps
+        case steps, answer
     }
     
     init(from decoder: any Decoder) throws {
         self.turn = try RecentTurn(from: decoder)
         self.steps = try decoder.container(keyedBy: CodingKeys.self).decode([TurnStep].self, forKey: .steps)
+        self.answer = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .answer)
     }
 }

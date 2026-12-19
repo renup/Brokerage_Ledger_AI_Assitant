@@ -21,6 +21,14 @@ struct TurnDetailView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Customer asked").font(.caption).foregroundStyle(.secondary)
+                        Text(turn.question ?? "Not recorded")
+                        Text("Assistant answered").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                        Text(viewModel.detail?.answer ?? "Not recorded")
+                    }
+                    .textSelection(.enabled)
+                    
                     TurnTimelineView(bars: viewModel.bars, firstWordPosition: viewModel.firstWordPosition)
                     
                     if viewModel.firstWordPosition != nil {
