@@ -8,6 +8,7 @@ import argparse
 from sqlmodel import Session
 
 from assistant.clients.embeddings import embed_texts_for_search
+from evals.langfuse_exam import ExamRecorder
 from assistant.database import engine
 from assistant.repositories.help_passages import HelpPassageRepository
 from assistant.services.help_center_service import MAX_DISTANCE, QUESTION_LABEL, FoundPassage
@@ -75,12 +76,14 @@ def report(results: list[dict]) -> None:
 JUDGE_RUNS = 2
 
 
-async def report_judge(results: list[dict]) -> None:
+async def report_judge(results: list[dict], recorder: ExamRecorder) -> None:
     kept_expected = rejected_unknown = in_scope_attempts = off_topic_attempts = 0
     seconds = []
     for r in results:
         wanted = (r["expected_source"], r["expected_heading"])
         for _ in range(JUDGE_RUNS):
+            trace = recorder.begin_attempt(r["id"])
+            problems = []
             started = time.perf_counter()
             kept = await keep_only_passages_that_answer(r["question"], r["nearby"])
             # A question with no nearby passage never reaches the model, so it says nothing about speed
@@ -92,13 +95,16 @@ async def report_judge(results: list[dict]) -> None:
                 if wanted in kept_places:
                     kept_expected += 1
                 else:
+                    problems.append("the judge dropped the passage the question needs")
                     print(f"  JUDGE DROPPED {r['id']} {r['question']!r} (kept {[h for _, h in kept_places]})")
             else:
                 off_topic_attempts += 1
                 if not kept:
                     rejected_unknown += 1
                 else:
+                    problems.append("the judge let a passage through for an unknown question")
                     print(f"  JUDGE LET THROUGH {r['id']} {r['question']!r} -> {[h for _, h in kept_places]}")
+            recorder.finish_attempt(trace, r["question"], ",".join(heading for _, heading in kept_places), problems)
 
     print(f"\nwith the passage judge ({JUDGE_RUNS} runs per question):")
     print(f"  real questions that still get their passage: {kept_expected}/{in_scope_attempts}")
@@ -113,4 +119,7 @@ if __name__ == "__main__":
     chosen = parser.parse_args()
     measured = asyncio.run(measure_retrieval(chosen.dataset))
     report(measured)
-    asyncio.run(report_judge(measured))
+    recorder = ExamRecorder("retrieval")
+    asyncio.run(report_judge(measured, recorder))
+    # Sends the last batch of traces before the program ends
+    recorder.finish_recording()
