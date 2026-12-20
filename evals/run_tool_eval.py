@@ -15,6 +15,7 @@ from pathlib import Path
 
 from assistant.config import settings
 from assistant.llm import ToolCall, stream_turn
+from evals.langfuse_exam import ExamRecorder
 from assistant.models import Message
 from assistant.services.chat_service import system_prompt
 from assistant.services.history import trim_to_budget
@@ -199,10 +200,15 @@ def fingerprint() -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-# Asks the model one question once and scores what it did
-async def one_try(case: dict, use_router: bool) -> dict:
+# Asks the model one question once and scores what it did. The attempt is recorded in Langfuse as its own tagged trace
+# (exam:tools + the case id) with an exam_pass score, so every model call it made can be opened there.
+async def one_try(case: dict, use_router: bool, recorder: ExamRecorder) -> dict:
+    trace = recorder.begin_attempt(case["id"])
     calls, words, offered = await ask_model(case, use_router)
-    return score_case(case, calls, words, offered)
+    attempt = score_case(case, calls, words, offered)
+    problems = [] if attempt["passed"] else [f"expected {case['expected_tools']}, got {attempt['called_tools']}"]
+    recorder.finish_attempt(trace, case["question"], words, problems)
+    return attempt
 
 
 # Shows, for every try that failed, what the model was given and what it did: the full question, the tools that were
@@ -222,11 +228,11 @@ def print_failed_attempts(case: dict, attempts: list[dict]) -> None:
 
 # Asks every question "runs" times. The model has some randomness, so one try proves little;
 # several tries show how reliable it is.
-async def run(cases: list[dict], runs: int, use_router: bool = True) -> list[dict]:
+async def run(cases: list[dict], runs: int, recorder: ExamRecorder, use_router: bool = True) -> list[dict]:
     results = []
     for case in cases:
         # One scored result per try (a list built with await inside it works in an async function)
-        attempts = [await one_try(case, use_router) for _ in range(runs)]
+        attempts = [await one_try(case, use_router, recorder) for _ in range(runs)]
         results.extend(attempts)
 
         passes = sum(a["passed"] for a in attempts)
@@ -250,7 +256,10 @@ def main() -> int:
 
     # [: None] keeps everything, so --limit is optional
     cases = load_cases(options.dataset)[: options.limit]
-    results = asyncio.run(run(cases, options.runs, use_router=not options.no_router))
+    recorder = ExamRecorder("tools")
+    results = asyncio.run(run(cases, options.runs, recorder, use_router=not options.no_router))
+    # Sends the last batch of traces before the program ends
+    recorder.finish_recording()
     scores = summarize(results)
 
     print("\n" + "\n".join(f"{name:<26}{value}" for name, value in scores.items()))
