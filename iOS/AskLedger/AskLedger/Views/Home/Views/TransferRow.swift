@@ -4,11 +4,18 @@ import SwiftUI
 // A failed one is shown in red with its error code.
 struct TransferRow: View {
     let transfer: Transfer
+    let askAssistant: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.headline)
             Text(statusText).font(.subheadline).foregroundStyle(transfer.status == "failed" ? .red : .secondary)
+            if transfer.status == "failed" {
+                // Borderless, so only the button taps and not the whole row
+                Button("Fix with Ask Ledger", action: askAssistant)
+                    .font(.subheadline)
+                    .buttonStyle(.borderless)
+            }
         }
     }
 

@@ -3,9 +3,11 @@ import SwiftUI
 // The Home screen: the customer's accounts and what is still in progress. Pull down to refresh.
 struct HomeView: View {
     @State private var viewModel: HomeViewModel
+    let askAboutFailure: (String) -> Void
     
-    init(viewModel: HomeViewModel) {
+    init(viewModel: HomeViewModel, askAboutFailure: @escaping (String) -> Void) {
         _viewModel = State(initialValue: viewModel)
+        self.askAboutFailure = askAboutFailure
     }
     
     var body: some View {
@@ -26,7 +28,9 @@ struct HomeView: View {
                     }
                     
                     ForEach(viewModel.unfinishedTransfers) { transfer in
-                        TransferRow(transfer: transfer)
+                        TransferRow(transfer: transfer, askAssistant: {
+                            askAboutFailure(transfer.questionAboutFailure)
+                        })
                     }
                 }
             }
