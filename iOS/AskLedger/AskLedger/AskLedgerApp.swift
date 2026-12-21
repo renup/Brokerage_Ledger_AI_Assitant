@@ -15,6 +15,8 @@ struct AskLedgerApp: App {
                      feedbackService: DefaultFeedbackService(client: client, baseURL: ServerAddresses.assistant),
                      actionsService: DefaultActionsService(client: client, baseURL: ServerAddresses.assistant),
                      tracesService: DefaultTracesService(client: client, baseURL: ServerAddresses.assistant),
+                     accountService: DefaultAccountService(client: client, baseURL: ServerAddresses.ledgerCore),
+                     moneyMovementService: DefaultMoneyMovementService(client: client, baseURL: ServerAddresses.ledgerCore),
                      confirmer: LocalAuthenticationConfirmer(),
                      sessionStore: sessionStore
             )
@@ -29,6 +31,8 @@ private struct RootView: View {
     let feedbackService: FeedbackService
     let actionsService: ActionsService
     let tracesService: TracesService
+    let accountService: AccountService
+    let moneyMovementService: MoneyMovementService
     let confirmer: Confirmer
     let sessionStore: SessionStore
     
@@ -37,7 +41,8 @@ private struct RootView: View {
             let onLoginExpired = { sessionStore.clear(); session.end() }
             
             SignedInTabsView(
-                            makeChatModel: { ChatViewModel(assistant: assistantService, feedbackService: feedbackService, actionsService: actionsService, confirmer: confirmer, accessToken: token, sessionStore: sessionStore, onLoginExpired: onLoginExpired) },
+                makeHomeViewModel: { HomeViewModel(accountService: accountService, moneyMovementService: moneyMovementService, accessToken: token, onLoginExpired: onLoginExpired) },
+                makeChatModel: { ChatViewModel(assistant: assistantService, feedbackService: feedbackService, actionsService: actionsService, confirmer: confirmer, accessToken: token, sessionStore: sessionStore, onLoginExpired: onLoginExpired) },
                             makeRecentTurnsViewModel: { RecentTurnsViewModel(tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) },
                             makeTurnDetailViewModel: { TurnDetailViewModel(traceId: $0, tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) }
                         )

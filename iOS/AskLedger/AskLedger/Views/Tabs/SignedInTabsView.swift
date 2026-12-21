@@ -6,6 +6,7 @@ struct SignedInTabsView: View {
     private enum Tab {
         case home, ask, developer
     }
+    let makeHomeViewModel: () -> HomeViewModel
     let makeChatModel: () -> ChatViewModel
     let makeRecentTurnsViewModel: () -> RecentTurnsViewModel
     let makeTurnDetailViewModel: (String) -> TurnDetailViewModel
@@ -14,9 +15,8 @@ struct SignedInTabsView: View {
     
     var body: some View {
         TabView(selection: $selectedTab) {
-            // Placeholder until the Home screen is built
             NavigationStack {
-                ContentUnavailableView("Home is coming next", systemImage: "house")
+                HomeView(viewModel: makeHomeViewModel())
                     .navigationTitle("Home")
             }
             .tabItem{ Label("Home", systemImage: "house") }
