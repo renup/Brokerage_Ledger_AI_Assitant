@@ -41,11 +41,11 @@ private struct RootView: View {
             let onLoginExpired = { sessionStore.clear(); session.end() }
             
             SignedInTabsView(
+                chatModel: ChatViewModel(assistant: assistantService, feedbackService: feedbackService, actionsService: actionsService, confirmer: confirmer, accessToken: token, sessionStore: sessionStore, onLoginExpired: onLoginExpired),
                 makeHomeViewModel: { HomeViewModel(accountService: accountService, moneyMovementService: moneyMovementService, accessToken: token, onLoginExpired: onLoginExpired) },
-                makeChatModel: { ChatViewModel(assistant: assistantService, feedbackService: feedbackService, actionsService: actionsService, confirmer: confirmer, accessToken: token, sessionStore: sessionStore, onLoginExpired: onLoginExpired) },
-                            makeRecentTurnsViewModel: { RecentTurnsViewModel(tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) },
-                            makeTurnDetailViewModel: { TurnDetailViewModel(traceId: $0, tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) }
-                        )
+                makeRecentTurnsViewModel: { RecentTurnsViewModel(tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) },
+                makeTurnDetailViewModel: { TurnDetailViewModel(traceId: $0, tracesService: tracesService, accessToken: token, onLoginExpired: onLoginExpired) }
+            )
         } else {
             LoginView(viewModel: LoginViewModel(loginService: loginService, onLoggedIn: { session.start(with: $0) }))
         }

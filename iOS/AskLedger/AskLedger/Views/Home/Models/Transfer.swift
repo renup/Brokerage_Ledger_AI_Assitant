@@ -20,4 +20,11 @@ struct Transfer: Decodable, Identifiable, Equatable {
         case status
         case errorCode = "error_code"
     }
+
+    // The question the Fix button types into the chat for a failed transfer. Only typed, never sent for the customer.
+    var questionAboutFailure: String {
+        let reason = errorCode.map { " with error \($0)" } ?? ""
+        let direction = self.direction == "in" ? "from" : "to"
+        return "My transfer \(direction) \(otherBroker) failed\(reason). What went wrong and how do I fix it?"
+    }
 }
