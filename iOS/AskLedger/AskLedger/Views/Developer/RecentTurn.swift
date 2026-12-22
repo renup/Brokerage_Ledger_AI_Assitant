@@ -16,11 +16,14 @@ struct RecentTurn: Decodable, Equatable, Identifiable {
     let totalMilliseconds: Int
     let startedAt: Date
     let question: String?
+    // What the turn would cost on the production model (an estimate from the server), in US dollars
+    let estimatedCostDollars: Double
     var id: String { traceId }
     
     enum CodingKeys: String, CodingKey {
         case traceId = "trace_id"
         case route, outcome, question
+        case estimatedCostDollars = "estimated_cost_usd"
         case totalMilliseconds = "total_ms"
         case startedAt = "created_at"
     }
@@ -31,6 +34,8 @@ struct RecentTurn: Decodable, Equatable, Identifiable {
         self.route = try container.decode(String.self, forKey: .route)
         self.totalMilliseconds = try container.decode(Int.self, forKey: .totalMilliseconds)
         self.question = try container.decodeIfPresent(String.self, forKey: .question)
+        // An older server sends no cost: that reads as nothing spent
+        self.estimatedCostDollars = try container.decodeIfPresent(Double.self, forKey: .estimatedCostDollars) ?? 0
         
         switch try container.decode(String.self, forKey: .outcome) {
         case "answered": self.outcome = .answered

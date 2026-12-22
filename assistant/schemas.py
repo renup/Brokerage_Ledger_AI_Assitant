@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from assistant.models import Message, AuditEntry, PendingAction, StoredSpan, StoredTurnTrace
+from assistant.services.turn_cost import estimated_cost_of_model_call
 
 
 # What the caller sends to POST /chat (moved here from main.py)
@@ -112,10 +113,12 @@ class TurnTraceOut(BaseModel):
     created_at: datetime
     # What the customer asked; None if no message is found
     question: str | None = None
+    # What this turn would cost on the production model, in US dollars (an estimate: see turn_cost.py)
+    estimated_cost_usd: float = 0.0
 
     @classmethod
-    def from_turn(cls, t: StoredTurnTrace, question: str | None = None) -> "TurnTraceOut":
-        return cls(trace_id=t.trace_id, session_id=t.session_id, route=t.route, outcome=t.outcome, total_ms=t.total_ms, created_at=t.created_at, question=question)
+    def from_turn(cls, t: StoredTurnTrace, question: str | None = None, cost: float = 0.0) -> "TurnTraceOut":
+        return cls(trace_id=t.trace_id, session_id=t.session_id, route=t.route, outcome=t.outcome, total_ms=t.total_ms, created_at=t.created_at, question=question, estimated_cost_usd=cost)
 
 
 # One timed step of a turn
@@ -125,11 +128,15 @@ class SpanOut(BaseModel):
     duration_ms: int
     # Small facts about the step, e.g. {"error": false}
     attributes: dict
+    # For a model call only: what it would cost on the production model. None for every other step.
+    estimated_cost_usd: float | None = None
 
     @classmethod
     def from_span(cls, s: StoredSpan) -> "SpanOut":
         # The stored JSON text becomes a dict again
-        return cls(name=s.name, started_at_ms=s.started_at_ms, duration_ms=s.duration_ms, attributes=json.loads(s.attributes_json))
+        attributes = json.loads(s.attributes_json)
+        cost = estimated_cost_of_model_call(attributes) if s.name.startswith("model:") else None
+        return cls(name=s.name, started_at_ms=s.started_at_ms, duration_ms=s.duration_ms, attributes=attributes, estimated_cost_usd=cost)
 
 
 # One turn with all its steps

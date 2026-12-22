@@ -20,6 +20,10 @@ struct TurnDetailView: View {
                     Text("Route: \(turn.route)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    // An estimate: our own model is free, so this is what the same tokens would cost on Claude Haiku 5.5
+                    Text("Estimated cost \(CostText.shortText(dollars: turn.estimatedCostDollars)) at Claude Haiku 5.5 prices")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Customer asked").font(.caption).foregroundStyle(.secondary)
@@ -75,10 +79,17 @@ struct PartsList: View {
                         Text("Answered with a fixed sentence, No model call").font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(part.steps) { step in
-                        Text("\(step.title) . \(DurationText.shortText(milliseconds: step.durationMilliseconds))").font(.caption).foregroundStyle(.secondary)
+                        Text(stepSummary(step)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
         }
+    }
+
+    // "Answer . 2.1 s" for most steps; a model call also shows what it would cost
+    private func stepSummary(_ step: TurnStep) -> String {
+        let timing = "\(step.title) . \(DurationText.shortText(milliseconds: step.durationMilliseconds))"
+        guard let cost = step.estimatedCostDollars else { return timing }
+        return "\(timing) . \(CostText.shortText(dollars: cost))"
     }
 }

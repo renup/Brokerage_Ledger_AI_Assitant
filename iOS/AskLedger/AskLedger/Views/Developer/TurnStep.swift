@@ -16,6 +16,8 @@ struct TurnStep: Decodable, Equatable, Identifiable {
     let partPosition: Int?
     let partRoute: String?
     let answerByFixedSentence: Bool
+    // Only on a model call: what it would cost on the production model. Nil for every other step.
+    let estimatedCostDollars: Double?
     // Two steps can share a name (two lookups of the same tool), so the start time is part of the identity
     var id: String { "\(name)@\(startedAtMilliseconds)" }
     
@@ -39,6 +41,7 @@ struct TurnStep: Decodable, Equatable, Identifiable {
         case startedAtMilliseconds = "started_at_ms"
         case durationMilliseconds = "duration_ms"
         case attributes
+        case estimatedCostDollars = "estimated_cost_usd"
     }
     
     init(from decoder: any Decoder) throws {
@@ -52,6 +55,7 @@ struct TurnStep: Decodable, Equatable, Identifiable {
         self.partPosition = attributes?.position
         self.partRoute = attributes?.route
         self.answerByFixedSentence = attributes?.fixedReply ?? false
+        self.estimatedCostDollars = try container.decodeIfPresent(Double.self, forKey: .estimatedCostDollars)
     }
     
     // What the timeline calls it
@@ -62,6 +66,7 @@ struct TurnStep: Decodable, Equatable, Identifiable {
         case "answer_guard": return "Answer Guard"
         case "part": return "Part \((partPosition ?? 0) + 1)"
         case let tool where tool.hasPrefix("tool:"): return "Lookup: \(tool.dropFirst(5))"
+        case let call where call.hasPrefix("model:"): return "Model: \(call.dropFirst(6))"
         default: return name
         }
     }

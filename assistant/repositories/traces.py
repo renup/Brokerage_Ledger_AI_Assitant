@@ -1,10 +1,10 @@
+from collections import defaultdict
 from datetime import datetime
 
 from sqlalchemy import text
 from sqlmodel import Session, select
 
 from assistant.models import Message, StoredSpan, StoredTurnTrace
-
 
 # Saves the trace of one turn: its summary row and its timed steps. Like the other repositories it never commits.
 class TraceRepository:
@@ -65,6 +65,16 @@ class TraceRepository:
             select(StoredSpan).where(StoredSpan.trace_id == trace_id).order_by(StoredSpan.started_at_ms, StoredSpan.id)
         ).all()
         return turn, list(steps)
+
+    # The model-call steps of several turns at once, grouped by turn, to price each turn without one query per turn
+    def model_steps_for_turns(self, trace_ids: list[str]) -> dict[str, list[StoredSpan]]:
+        steps = self.db.exec(
+            select(StoredSpan).where(StoredSpan.trace_id.in_(trace_ids), StoredSpan.name.like("model:%"))
+        ).all()
+        grouped = defaultdict(list)
+        for step in steps:
+            grouped[step.trace_id].append(step)
+        return grouped
 
     # How long each kind of step takes, across every customer's turns since "since": typical (median), slow
     # (95th percentile) and worst. Numbers and step names only, no customer data. Slowest typical step first.

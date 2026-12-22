@@ -45,6 +45,12 @@ private struct StepRow: View {
                 Text(bar.step.title)
                     .font(.subheadline)
                 Spacer()
+                // A model call also shows what it would cost on the production model
+                if let cost = bar.step.estimatedCostDollars {
+                    Text(CostText.shortText(dollars: cost))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text(DurationText.shortText(milliseconds: bar.step.durationMilliseconds))
                     .font(.caption)
                     .foregroundStyle(.secondary)

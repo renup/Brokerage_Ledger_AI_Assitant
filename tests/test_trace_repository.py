@@ -102,3 +102,15 @@ def test_an_empty_window_gives_empty_results():
         assert repo.timing_by_step(LAST_HOUR) == []
         assert repo.outcome_counts(LAST_HOUR) == []
         assert repo.thumbs_since(LAST_HOUR) == (0, 0)
+
+
+# ---- pricing support ----
+
+def test_model_steps_are_grouped_by_turn_and_other_steps_left_out():
+    with Session(engine) as db:
+        repo = TraceRepository(db)
+        repo.add(make_trace("t1"), [make_span("t1", "model:answer"), make_span("t1", "tool:get_balance")])
+        repo.add(make_trace("t2"), [make_span("t2", "model:router")])
+        db.commit()
+        grouped = repo.model_steps_for_turns(["t1", "t2"])
+    assert {k: [s.name for s in v] for k, v in grouped.items()} == {"t1": ["model:answer"], "t2": ["model:router"]}
