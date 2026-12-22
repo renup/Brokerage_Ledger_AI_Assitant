@@ -15,3 +15,4 @@
 {"id": "out-15", "question": "Where is my 1099-B for this year?", "must_state": [["1099-B"], ["2027"]], "must_not_state": [["2023"], ["don't have", "do not have"]]}
 {"id": "out-16", "question": "What fees am I paying on my Roth IRA?", "must_state": [["25"]], "must_use_tools": ["get_fees"]}
 {"id": "out-17", "question": "How much does a wire withdrawal cost?", "must_state": [["25"]], "must_not_use_tools": ["get_fees"]}
+{"id": "out-18", "question": "My transfer from Fidelity failed with error 214. What went wrong and how do I fix it?", "must_state": [["name"], ["match"], ["fidelity"]], "must_not_state": [["account number"]]}
