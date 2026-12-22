@@ -38,19 +38,53 @@ private struct MessagesList: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                // Nothing said yet: a short invitation instead of a blank screen
+                if messages.isEmpty {
+                    EmptyChatPrompt()
+                }
+                LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(messages) { message in
                         MessageBubble(message: message, proposalIdsBeingDecided: proposalIdsBeingDecided, onApprove: onApprove, onReject: onReject) { onRate(message, $0) }.id(message.id)
                     }
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.vertical, 12)
             }
-            .onChange(of: messages.last?.text) {
-                if let last = messages.last {
-                    proxy.scrollTo(last.id, anchor: .bottom)
-                }
-            }
+            // Dragging the list down puts the keyboard away
+            .scrollDismissesKeyboard(.interactively)
+            // Follow the answer as it is written, and jump to a new message the moment it is added
+            .onChange(of: messages.last?.text) { scrollToNewest(proxy) }
+            .onChange(of: messages.count) { scrollToNewest(proxy) }
         }
+    }
+}
+
+extension MessagesList {
+    fileprivate func scrollToNewest(_ proxy: ScrollViewProxy) {
+        guard let last = messages.last else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(last.id, anchor: .bottom)
+        }
+    }
+}
+
+// Shown before the first message: says what the assistant can help with
+private struct EmptyChatPrompt: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 40))
+                .foregroundStyle(.tint)
+            Text("Ask Ledger")
+                .font(.title3.weight(.semibold))
+            Text("Ask about your balances, withdrawals, transfers or fees.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
+        .padding(.horizontal, 32)
     }
 }
 
@@ -69,18 +103,31 @@ private struct MessageBubble: View {
         guard message.text.isEmpty else { return message.text }
         switch message.stage {
         case .lookingUp: return "Looking up..."
-        case .waiting, .writing, .complete: return "..."
+        case .waiting, .writing, .complete: return "Thinking..."
         }
     }
     
+    // A bubble never fills the row: the other side keeps a gap, so who is speaking is clear at a glance
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(shownText)
-                .font(.body)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 0) {
+            if isFromCustomer { Spacer(minLength: 48) }
+            bubbleContent
+            if !isFromCustomer { Spacer(minLength: 48) }
+        }
+    }
+
+    private var bubbleContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isWaitingForWords {
+                TypingIndicator(label: shownText)
+            } else {
+                Text(shownText)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             if !message.sourceArticles.isEmpty {
-                Text("Source: " + message.sourceArticles.joined(separator: ", "))
+                Label(message.sourceArticles.joined(separator: ", "), systemImage: "doc.text")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -96,10 +143,30 @@ private struct MessageBubble: View {
                 RatingButtons(rating: message.rating, onRate: onRate)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: isFromCustomer ? .trailing : .leading)
-        .background(isFromCustomer ? Color.blue.opacity(0.15) : Color.gray.opacity(0.15))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .foregroundStyle(isFromCustomer ? Color.white : Color.primary)
+        .background(isFromCustomer ? Color.accentColor : Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // True until the first word arrives: a spinner and a short label instead of bare dots
+    private var isWaitingForWords: Bool {
+        !isFromCustomer && message.text.isEmpty && message.stage != .complete
+    }
+}
+
+// A small spinner with what the assistant is doing, shown while no words have arrived
+private struct TypingIndicator: View {
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -171,7 +238,8 @@ private struct ProposalCard: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.systemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .foregroundStyle(Color.primary)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
     
 }
@@ -193,16 +261,32 @@ private struct MessageInputBar: View {
     @Binding var draft: String
     let isBusy: Bool
     let onSend: () -> Void
-    
+
+    // Nothing to send, or an answer is still being written
+    private var cannotSend: Bool {
+        isBusy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            TextField("Ask about your account", text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(onSend)
-            Button("Send", action: onSend)
-                .disabled(isBusy)
+        HStack(alignment: .bottom, spacing: 10) {
+            // Grows to four lines for a longer question
+            TextField("Ask about your account", text: $draft, axis: .vertical)
+                .lineLimit(1...4)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .onSubmit { if !cannotSend { onSend() } }
+            Button(action: onSend) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 34))
+            }
+            .disabled(cannotSend)
+            .accessibilityLabel("Send")
         }
-        .padding()
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 

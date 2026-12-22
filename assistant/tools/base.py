@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from assistant.action_types import ActionKind
 from assistant.clients.ledger import LedgerClient
 from assistant.schemas import ProposalOut
+from assistant.knowledge.business_days import market_today
 
 
 # Base class for every tool's arguments. extra="forbid" means any argument we did not
@@ -52,9 +53,9 @@ class ToolContext:
     # the customer must supply (a new legal name) check it appears here, so the model cannot make one up.
     # None where it makes no sense (e.g. in evals): the check is then skipped.
     customer_words: str | None = None
-    # The app uses the server's date (the customer's time zone is not used yet: see the deploy checklist). Exams and tests
+    # "Today" is the date in US Eastern time, where markets run (not the server's or customer's zone). Exams and tests
     # pass a fixed date so their results do not change from day to day.
-    today: date = field(default_factory=date.today)
+    today: date = field(default_factory=market_today)
 
 
 # The kinds of help a customer message can need. The router picks the groups a message needs, and the

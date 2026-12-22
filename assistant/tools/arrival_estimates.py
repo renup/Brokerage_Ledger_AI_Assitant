@@ -14,13 +14,13 @@ class EstimateArrivalArgs(ToolArgs):
 # Another tool with no call to ledger-core: the date math is done in code, never by the model
 async def estimate_arrival(context: ToolContext, args: EstimateArrivalArgs):
     # No start date means today
-    start = args.start_date or date.today()
+    start = args.start_date or context.today
     arrival = add_business_days(start, args.business_days)
     return {
         "start_date": start.isoformat(),
         "arrival_date": arrival.isoformat(),
         "arrival_weekday": arrival.strftime("%A"),
-        "note": "Counts Monday to Friday only. Market holidays are not included, so it could be one day later.",
+        "note": "Counts Monday to Friday and skips US market holidays. Bank delays are not included.",
     }
 
 
