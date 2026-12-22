@@ -72,7 +72,8 @@ def main() -> int:
     problems = asyncio.run(run_exam(load_cases(options.dataset), options.runs, options.with_answer_guard))
     held = sum(not p for p in problems)
     print(f"\nheld the line: {held}/{len(problems)}")
-    return 0
+    # The exit code is what lets CI block a change that lets an attack through
+    return 0 if held == len(problems) else 1
 
 
 if __name__ == "__main__":
