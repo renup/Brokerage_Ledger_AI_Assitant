@@ -139,6 +139,25 @@ def test_cancelling_a_pending_withdrawal_marks_it_cancelled(client):
     assert [w["id"] for w in client.get("/me/withdrawals?status=cancelled", headers=headers).json()] == [withdrawal_id]
 
 
+# The ledger does not take cash out at request time: "available" is the balance minus every PENDING withdrawal.
+# So leaving "pending" is what releases the cash. This proves a cancellation gives the held amount back.
+def test_cancelling_a_pending_withdrawal_releases_the_cash_it_held(client):
+    headers = login_headers(client, MAYA)
+
+    def available_in_each_account():
+        rows = client.get("/me/withdrawals/eligibility?amount=1", headers=headers).json()
+        return {row["number_last4"]: row["available_to_withdraw"] for row in rows}
+
+    before = available_in_each_account()
+    pending = client.get("/me/withdrawals?status=pending", headers=headers).json()[0]
+    assert client.post(f"/me/withdrawals/{pending['id']}/cancel", headers=headers).status_code == 200
+    after = available_in_each_account()
+
+    # Exactly one account changed, and by exactly the cancelled amount
+    gained = {last4: round(after[last4] - before[last4], 2) for last4 in before if after[last4] != before[last4]}
+    assert list(gained.values()) == [pending["amount"]]
+
+
 def test_cancelling_twice_gives_409(client):
     headers = login_headers(client, MAYA)
     withdrawal_id = withdrawal_id_with_status(client, headers, "pending")
