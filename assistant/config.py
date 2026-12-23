@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     cost_output_per_million: float = 0.50
     cost_cached_input_per_million: float = 0.01
 
+    # Where hand-offs become tickets: a PRIVATE GitHub repo ("owner/name") and a token that may only write issues there.
+    # Both empty means tickets are not created and hand-offs stay waiting in our own table.
+    support_ticket_repo: str = ""
+    support_ticket_token: str = ""
+
     # The Hugging Face name of the model's tokenizer. Ollama's name ("qwen2.5:7b-instruct")
     # is not a Hugging Face repo, so we need this separately for counting tokens.
     llm_tokenizer: str = "Qwen/Qwen2.5-7B-Instruct"

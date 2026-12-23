@@ -5,7 +5,7 @@ from sqlalchemy import Column, UniqueConstraint, Computed, Index
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlmodel import Field, SQLModel
 
-from assistant.action_types import ActionStatus
+from assistant.action_types import ActionStatus, HandoffStatus
 from assistant.config import settings
 
 
@@ -114,6 +114,25 @@ class HelpPassage(SQLModel, table=True):
             Computed("to_tsvector('english', article || ' ' || heading || ' ' || text)", persisted=True),
         ),
     )
+
+
+# One row per hand-off to a person. It is saved during the chat turn, and a separate sender later creates the
+# ticket (an outbox), so a slow or down ticket system never delays or loses a hand-off.
+class SupportHandoff(SQLModel, table=True):
+    __tablename__ = "support_handoffs"
+
+    # The same number the customer is given to quote: the id of the audit entry written with it
+    reference: int = Field(primary_key=True)
+    # A hash, not the real customer id
+    customer_id_hash: str = Field(index=True)
+    # The model's one short sentence on why a person is needed
+    reason: str
+    status: HandoffStatus = Field(default=HandoffStatus.WAITING, index=True)
+    # How many times the sender has tried and failed to create the ticket
+    failed_attempts: int = 0
+    # The ticket's link in the support system once it exists
+    ticket_url: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 # One row per customer message answered: the summary of the turn. Its timed steps are in StoredSpan.

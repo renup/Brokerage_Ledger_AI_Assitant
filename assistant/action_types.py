@@ -43,3 +43,9 @@ class AuditAction(StrEnum):
     CRITIC_REVISE = "critic_revise"
     EXPIRED = "expired"
     FAILED = "failed"
+
+
+# Where a hand-off to a person is on its way to the support ticket system
+class HandoffStatus(StrEnum):
+    WAITING = "waiting"
+    SENT = "sent"

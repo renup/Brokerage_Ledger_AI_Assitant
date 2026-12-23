@@ -8,24 +8,30 @@ from sqlmodel import Session
 from assistant.action_types import ActionKind, ActionStatus, Actor, AuditAction
 from assistant.clients.ledger import LedgerClient, LedgerRejectedError, LedgerUnavailableError
 from assistant.errors import ActionAlreadyDecidedError, ActionExpiredError, ActionNotPossibleError, NotFoundError
-from assistant.models import AuditEntry, PendingAction
+from assistant.models import AuditEntry, PendingAction, SupportHandoff
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.audit import AuditRepository
 from assistant.services.action_executors import EXECUTORS
+from assistant.repositories.support_handoffs import SupportHandoffRepository
 
 # How long a customer has to decide
 PROPOSAL_LIFETIME = timedelta(hours=24)
+
+# A second hand-off in the same chat inside this time is the same request said twice (the model sometimes calls the
+# tool twice in one turn), so the customer gets the first reference back and support gets one ticket
+HANDOFF_REPEAT_WINDOW = timedelta(minutes=10)
 
 
 # All the rules for proposals. It knows nothing about HTTP or SQL. "db" is only here so this
 # class can decide where each transaction ends (the repositories never commit): a status change
 # and its audit line are saved together, or not at all. "ledger" makes calls as THIS customer.
 class ActionService:
-    def __init__(self, db: Session, actions: ActionRepository, audit: AuditRepository, ledger: LedgerClient):
+    def __init__(self, db: Session, actions: ActionRepository, audit: AuditRepository, ledger: LedgerClient, handoffs: SupportHandoffRepository):
         self.db = db
         self.actions = actions
         self.audit = audit
         self.ledger = ledger
+        self.handoffs = handoffs
 
     # ---- Public: what routers and the agent's tools call ----
 
@@ -59,6 +65,10 @@ class ActionService:
     # Records that the customer was handed to a human, and returns a reference number for them to quote.
     # The reason is a short sentence from the model; nothing else about the conversation is stored here.
     def record_handoff_with_reference_number(self, session_id: str, owner: str, reason: str) -> int:
+        # Asked twice in the same chat a moment ago: give back the first reference, make nothing new
+        earlier = self.handoffs.find_recent_in_chat(owner, session_id, datetime.now(timezone.utc) - HANDOFF_REPEAT_WINDOW)
+        if earlier is not None:
+            return earlier.reference
         entry = AuditEntry(
             customer_id_hash=owner,
             session_id=session_id,
@@ -67,8 +77,11 @@ class ActionService:
             detail=f"Handed to a human: {reason}",
         )
         self.audit.add(entry)
+        # Sent to the database now (not committed) so the audit entry has its id, which is the reference number
+        self.db.flush()
+        # The audit line and the waiting hand-off are saved together or not at all
+        self.handoffs.add(SupportHandoff(reference=entry.id, customer_id_hash=owner, reason=reason))
         self.db.commit()
-        # Read after the commit so the database-assigned id is filled in
         return entry.id
 
     # The customer says no. A lapsed proposal can still be rejected; there is nothing to protect.
