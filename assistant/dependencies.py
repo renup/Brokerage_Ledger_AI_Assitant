@@ -21,6 +21,7 @@ from assistant.services.tool_router import ToolRouter
 from assistant.services.action_service import ActionService
 from assistant.tools import ALL_TOOLS
 from assistant.tools.registry import ToolRegistry
+from assistant.repositories.support_handoffs import SupportHandoffRepository
 
 
 # FastAPI builds these in a chain for each request: db -> repository, http + token -> ledger
@@ -87,4 +88,4 @@ def get_action_service(
     db: Session = Depends(get_db),
     ledger: LedgerClient = Depends(get_ledger_client),
 ) -> ActionService:
-    return ActionService(db, ActionRepository(db), AuditRepository(db), ledger)
+    return ActionService(db, ActionRepository(db), AuditRepository(db), ledger, SupportHandoffRepository(db))

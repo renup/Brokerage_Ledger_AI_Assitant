@@ -12,13 +12,16 @@ from assistant.database import engine
 from assistant.errors import ActionAlreadyDecidedError, ActionExpiredError, NotFoundError
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.audit import AuditRepository
+from assistant.repositories.support_handoffs import SupportHandoffRepository
+from assistant.models import SupportHandoff
+from assistant.action_types import HandoffStatus
 from assistant.services.action_service import ActionService
 
 
 @pytest.fixture(autouse=True)
 def empty_tables():
     with Session(engine) as session:
-        session.exec(text("TRUNCATE pending_actions, audit_log"))
+        session.exec(text("TRUNCATE pending_actions, audit_log, support_handoffs"))
         session.commit()
 
 
@@ -73,7 +76,7 @@ def db():
 
 
 def service_for(db, ledger):
-    return ActionService(db, ActionRepository(db), AuditRepository(db), ledger)
+    return ActionService(db, ActionRepository(db), AuditRepository(db), ledger, SupportHandoffRepository(db))
 
 
 def propose(service, owner="maya"):
@@ -231,3 +234,24 @@ def test_a_handoff_is_logged_and_its_reference_number_finds_the_entry(db):
     assert entry.detail == "Handed to a human: wants to dispute a fee"
     # Not shown to anyone else
     assert service.list_activity("renu") == []
+
+
+# The hand-off is also queued for the ticket system, under the same reference number the customer is given
+def test_a_handoff_is_queued_as_waiting_with_the_same_reference(db):
+    service = service_for(db, FakeLedger())
+    reference = service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee")
+    [queued] = SupportHandoffRepository(db).list_waiting()
+    assert (queued.reference, queued.customer_id_hash, queued.reason) == (reference, "maya", "wants to dispute a fee")
+    assert (queued.status, queued.failed_attempts, queued.ticket_url) == ("waiting", 0, None)
+
+
+# Oldest first, so the longest wait is sent first; sent ones are not listed
+def test_waiting_handoffs_are_listed_oldest_first_and_sent_ones_are_left_out(db):
+    service = service_for(db, FakeLedger())
+    first = service.record_handoff_with_reference_number("s1", "maya", "first")
+    second = service.record_handoff_with_reference_number("s1", "maya", "second")
+    third = service.record_handoff_with_reference_number("s1", "maya", "third")
+    repo = SupportHandoffRepository(db)
+    repo.db.get(SupportHandoff, second).status = HandoffStatus.SENT
+    db.commit()
+    assert [h.reference for h in repo.list_waiting()] == [first, third]

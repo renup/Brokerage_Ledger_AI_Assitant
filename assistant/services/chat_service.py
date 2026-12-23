@@ -34,6 +34,7 @@ from assistant.repositories.help_passages import HelpPassageRepository
 from assistant.services.help_center_service import HelpCenterService
 from assistant.services.passage_judge import keep_only_passages_that_answer
 from assistant.services.answer_guard import AnswerGuard
+from assistant.repositories.support_handoffs import SupportHandoffRepository
 
 from assistant.clients.ledger import LedgerClient
 from assistant.tools.base import ProposalSaver, ToolContext, HandoffRecorder, HelpSearcher
@@ -301,7 +302,7 @@ class ChatService:
     def _proposal_saver(self, session_id: str, owner: str, created: list[ProposalOut]) -> ProposalSaver:
         def save_proposal(kind, params, summary) -> ProposalOut:
             with self.session_factory() as db:
-                service = ActionService(db, ActionRepository(db), AuditRepository(db), self.ledger)
+                service = ActionService(db, ActionRepository(db), AuditRepository(db), self.ledger, SupportHandoffRepository(db))
                 # Turned into its public form INSIDE the "with", while the session is still open
                 proposal = ProposalOut.from_action(service.create_proposal(session_id, owner, kind, params, summary))
             created.append(proposal)
@@ -314,7 +315,7 @@ class ChatService:
     def _handoff_function_for_tools(self, session_id: str, owner: str) -> HandoffRecorder:
         def hand_off_and_get_reference(reason: str) -> int:
             with self.session_factory() as db:
-                service = ActionService(db, ActionRepository(db), AuditRepository(db), self.ledger)
+                service = ActionService(db, ActionRepository(db), AuditRepository(db), self.ledger, SupportHandoffRepository(db))
                 return service.record_handoff_with_reference_number(session_id, owner, reason)
 
         return hand_off_and_get_reference

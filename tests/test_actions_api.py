@@ -12,6 +12,7 @@ from assistant.dependencies import get_ledger_client
 from assistant.main import app as assistant_app
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.audit import AuditRepository
+from assistant.repositories.support_handoffs import SupportHandoffRepository
 from assistant.services.action_service import ActionService
 from tests.test_action_service import FakeLedger
 
@@ -46,7 +47,7 @@ def client_as(ledger):
 # Creates a proposal the way the agent's tool will: through the service, not through HTTP
 def create_proposal_for(user, expires_in=None) -> str:
     with Session(engine) as db:
-        service = ActionService(db, ActionRepository(db), AuditRepository(db), FakeLedger())
+        service = ActionService(db, ActionRepository(db), AuditRepository(db), FakeLedger(), SupportHandoffRepository(db))
         proposal = service.create_proposal(
             "s1", customer_hash(user["id"]), ActionKind.RETRY_TRANSFER, {"transfer_id": 7}, "Resend transfer #7"
         )

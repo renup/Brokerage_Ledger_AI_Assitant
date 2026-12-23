@@ -8,10 +8,11 @@ from sqlmodel import Session
 from assistant.action_types import ActionKind, ActionStatus, Actor, AuditAction
 from assistant.clients.ledger import LedgerClient, LedgerRejectedError, LedgerUnavailableError
 from assistant.errors import ActionAlreadyDecidedError, ActionExpiredError, ActionNotPossibleError, NotFoundError
-from assistant.models import AuditEntry, PendingAction
+from assistant.models import AuditEntry, PendingAction, SupportHandoff
 from assistant.repositories.actions import ActionRepository
 from assistant.repositories.audit import AuditRepository
 from assistant.services.action_executors import EXECUTORS
+from assistant.repositories.support_handoffs import SupportHandoffRepository
 
 # How long a customer has to decide
 PROPOSAL_LIFETIME = timedelta(hours=24)
@@ -21,11 +22,12 @@ PROPOSAL_LIFETIME = timedelta(hours=24)
 # class can decide where each transaction ends (the repositories never commit): a status change
 # and its audit line are saved together, or not at all. "ledger" makes calls as THIS customer.
 class ActionService:
-    def __init__(self, db: Session, actions: ActionRepository, audit: AuditRepository, ledger: LedgerClient):
+    def __init__(self, db: Session, actions: ActionRepository, audit: AuditRepository, ledger: LedgerClient, handoffs: SupportHandoffRepository):
         self.db = db
         self.actions = actions
         self.audit = audit
         self.ledger = ledger
+        self.handoffs = handoffs
 
     # ---- Public: what routers and the agent's tools call ----
 
@@ -67,8 +69,11 @@ class ActionService:
             detail=f"Handed to a human: {reason}",
         )
         self.audit.add(entry)
+        # Sent to the database now (not committed) so the audit entry has its id, which is the reference number
+        self.db.flush()
+        # The audit line and the waiting hand-off are saved together or not at all
+        self.handoffs.add(SupportHandoff(reference=entry.id, customer_id_hash=owner, reason=reason))
         self.db.commit()
-        # Read after the commit so the database-assigned id is filled in
         return entry.id
 
     # The customer says no. A lapsed proposal can still be rejected; there is nothing to protect.
