@@ -21,8 +21,11 @@ async def hand_conversation_to_support(context: ToolContext, args: HandToHumanAr
     return {
         "handed_off": True,
         "reference": reference,
-        "note": "A support specialist can pick this up. Give the customer the reference number. "
-        "Do not promise how fast they will reply.",
+        # The sentence is handed over ready-made: a small model copies words it is given far more reliably than it
+        # obeys "do not promise a time", and without this it wrote "will be in touch shortly". The forbidden words
+        # are NOT listed: naming them made the model repeat them.
+        "note": f"Reply with exactly this sentence, then stop writing: \"I've passed this to our support team. "
+        f"Your reference number is {reference}.\" Your reply ends right after the reference number.",
     }
 
 
