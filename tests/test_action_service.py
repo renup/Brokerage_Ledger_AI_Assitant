@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -248,10 +248,38 @@ def test_a_handoff_is_queued_as_waiting_with_the_same_reference(db):
 # Oldest first, so the longest wait is sent first; sent ones are not listed
 def test_waiting_handoffs_are_listed_oldest_first_and_sent_ones_are_left_out(db):
     service = service_for(db, FakeLedger())
+    # Three different chats: in one chat the later ones would count as the same request
     first = service.record_handoff_with_reference_number("s1", "maya", "first")
-    second = service.record_handoff_with_reference_number("s1", "maya", "second")
-    third = service.record_handoff_with_reference_number("s1", "maya", "third")
+    second = service.record_handoff_with_reference_number("s2", "maya", "second")
+    third = service.record_handoff_with_reference_number("s3", "maya", "third")
     repo = SupportHandoffRepository(db)
     repo.db.get(SupportHandoff, second).status = HandoffStatus.SENT
     db.commit()
     assert [h.reference for h in repo.list_waiting()] == [first, third]
+
+
+# The model sometimes calls the hand-off tool twice in one turn: that is one request, so one reference and one ticket
+def test_asking_twice_in_the_same_chat_gives_the_same_reference_and_one_ticket(db):
+    service = service_for(db, FakeLedger())
+    first = service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee")
+    second = service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee")
+    assert second == first
+    assert [h.reference for h in SupportHandoffRepository(db).list_waiting()] == [first]
+
+
+def test_another_chat_or_another_customer_gets_a_new_reference(db):
+    service = service_for(db, FakeLedger())
+    first = service.record_handoff_with_reference_number("s1", "maya", "a")
+    other_chat = service.record_handoff_with_reference_number("s2", "maya", "b")
+    other_customer = service.record_handoff_with_reference_number("s1", "renu", "c")
+    assert len({first, other_chat, other_customer}) == 3
+
+
+# After ten minutes it is a new request, so it gets its own reference
+def test_asking_again_after_the_window_gets_a_new_reference(db):
+    service = service_for(db, FakeLedger())
+    first = service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee")
+    handoff = db.get(SupportHandoff, first)
+    handoff.created_at = datetime.now(timezone.utc) - timedelta(minutes=11)
+    db.commit()
+    assert service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee") != first

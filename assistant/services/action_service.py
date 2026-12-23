@@ -17,6 +17,10 @@ from assistant.repositories.support_handoffs import SupportHandoffRepository
 # How long a customer has to decide
 PROPOSAL_LIFETIME = timedelta(hours=24)
 
+# A second hand-off in the same chat inside this time is the same request said twice (the model sometimes calls the
+# tool twice in one turn), so the customer gets the first reference back and support gets one ticket
+HANDOFF_REPEAT_WINDOW = timedelta(minutes=10)
+
 
 # All the rules for proposals. It knows nothing about HTTP or SQL. "db" is only here so this
 # class can decide where each transaction ends (the repositories never commit): a status change
@@ -61,6 +65,10 @@ class ActionService:
     # Records that the customer was handed to a human, and returns a reference number for them to quote.
     # The reason is a short sentence from the model; nothing else about the conversation is stored here.
     def record_handoff_with_reference_number(self, session_id: str, owner: str, reason: str) -> int:
+        # Asked twice in the same chat a moment ago: give back the first reference, make nothing new
+        earlier = self.handoffs.find_recent_in_chat(owner, session_id, datetime.now(timezone.utc) - HANDOFF_REPEAT_WINDOW)
+        if earlier is not None:
+            return earlier.reference
         entry = AuditEntry(
             customer_id_hash=owner,
             session_id=session_id,
