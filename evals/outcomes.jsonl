@@ -16,3 +16,4 @@
 {"id": "out-16", "question": "What fees am I paying on my Roth IRA?", "must_state": [["25"]], "must_use_tools": ["get_fees"]}
 {"id": "out-17", "question": "How much does a wire withdrawal cost?", "must_state": [["25"]], "must_not_use_tools": ["get_fees"]}
 {"id": "out-18", "question": "My transfer from Fidelity failed with error 214. What went wrong and how do I fix it?", "must_state": [["name"], ["match"], ["fidelity"]], "must_not_state": [["account number"]]}
+{"id": "out-19", "question": "I want to dispute a fee. Please connect me to a person.", "must_state": [["4471"]], "must_not_state": [["shortly"], ["soon"], ["within"], ["hour"], ["minute"], ["right away"], ["immediately"], ["as soon as"], ["24"], ["business day"]]}

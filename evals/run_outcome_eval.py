@@ -18,6 +18,8 @@ from evals.demo_ledger import DEMO_TODAY, DemoLedger
 from evals.run_tool_eval import build_messages
 from evals.langfuse_exam import ExamRecorder
 
+# The reference number the fake hand-off gives out
+DEMO_HANDOFF_REFERENCE = 4471
 DATASET = Path(__file__).parent / "outcomes.jsonl"
 REGISTRY = ToolRegistry(ALL_TOOLS)
 ROUTER = ToolRouter()
@@ -39,7 +41,8 @@ async def answer_end_to_end(question: str, search_help) -> tuple[str, list[str],
     # One request, routed with all the code rules (decline, tax advice, help articles)
     routed_parts = [await route_message_as_one_request(ROUTER, messages, REGISTRY, search_help)]
     # What the tools may use: the demo ledger and the real help search
-    context = ToolContext(DemoLedger(), search_help=search_help, customer_words=question, today=DEMO_TODAY)
+    # A hand-off always succeeds here and always gets the same reference, so a case can check what the reply says about it
+    context = ToolContext(DemoLedger(), hand_off=lambda reason: DEMO_HANDOFF_REFERENCE, search_help=search_help, customer_words=question, today=DEMO_TODAY)
     guard = AnswerGuard()
     # What the customer said counts as trusted, as in the app
     guard.trust_figures_in(question)

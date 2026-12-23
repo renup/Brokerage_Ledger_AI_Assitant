@@ -35,3 +35,12 @@ def test_handoff_rejects_bad_arguments_and_never_records():
     for bad in ('{}', '{"reason": ""}', '{"reason": "' + "x" * 301 + '"}', '{"reason": "ok", "customer_id": 2}'):
         assert "error" in run_tool(lambda reason: called.append(reason) or 1, bad)
     assert called == []
+
+
+# The model is given the sentence to say, with the reference number in it, and no word about timing: naming
+# "shortly" or "soon" in the note made the small model repeat them in its reply
+def test_the_note_hands_the_model_the_sentence_with_the_reference_and_no_timing_words():
+    note = run_tool(lambda reason: 4471, '{"reason": "wants to dispute a fee"}')["data"]["note"]
+    assert "I've passed this to our support team. Your reference number is 4471." in note
+    for timing_word in ("shortly", "soon", "within", "hours", "minutes"):
+        assert timing_word not in note
