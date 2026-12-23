@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -283,3 +284,36 @@ def test_asking_again_after_the_window_gets_a_new_reference(db):
     handoff.created_at = datetime.now(timezone.utc) - timedelta(minutes=11)
     db.commit()
     assert service.record_handoff_with_reference_number("s1", "maya", "wants to dispute a fee") != first
+
+
+# While an approval waits on a slow database step, the server must still answer other customers. The database
+# steps run in worker threads, so a task on the event loop keeps ticking. If they ran on the loop itself, the
+# ticker would be frozen for the whole 0.3 seconds.
+def test_a_slow_database_step_does_not_stop_the_event_loop(db, monkeypatch):
+    service = service_for(db, FakeLedger())
+    proposal = propose(service)
+    real_claim = service._claim_for_approval
+
+    def slow_claim(action_id, owner):
+        time.sleep(0.3)
+        return real_claim(action_id, owner)
+
+    monkeypatch.setattr(service, "_claim_for_approval", slow_claim)
+
+    async def approve_while_ticking():
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.02)
+                ticks += 1
+
+        ticking = asyncio.create_task(ticker())
+        done = await service.approve_proposal(proposal.action_id, "maya")
+        ticking.cancel()
+        return done, ticks
+
+    done, ticks = asyncio.run(approve_while_ticking())
+    assert done.status == ActionStatus.EXECUTED
+    assert ticks >= 8

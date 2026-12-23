@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import NoReturn
 
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from assistant.action_types import ActionKind, ActionStatus, Actor, AuditAction
 from assistant.clients.ledger import LedgerClient, LedgerRejectedError, LedgerUnavailableError
@@ -103,6 +104,14 @@ class ActionService:
     #  3. re-check the world is still as it was when proposed
     #  4. do it, and record how it ended
     async def approve_proposal(self, action_id: str, owner: str) -> PendingAction:
+        # Steps 1 and 2 are all database work, so they run in a worker thread: waiting on Postgres must not
+        # stop the server from answering other customers
+        proposal = await run_in_threadpool(self._claim_for_approval, action_id, owner)
+        return await self._run_approved_change(proposal, owner)
+
+    # Steps 1 and 2 of approving, in plain blocking code: load, friendly early answers, then the atomic claim
+    # and its audit line. Returns the proposal once it is "approved" and nobody else can run it.
+    def _claim_for_approval(self, action_id: str, owner: str) -> PendingAction:
         proposal = self._load_proposal_for_customer(action_id, owner)
         now = datetime.now(timezone.utc)
 
@@ -122,7 +131,7 @@ class ActionService:
             self._raise_why_claim_failed(action_id, owner, now)
         self._record_audit_line(proposal, Actor.CUSTOMER, AuditAction.APPROVED, f"Approved: {proposal.summary}")
         self.db.commit()
-        return await self._run_approved_change(proposal, owner)
+        return proposal
 
     # ---- Private helpers (the leading underscore means "only this class calls these") ----
 
@@ -166,7 +175,8 @@ class ActionService:
             self._record_audit_line(proposal, Actor.GUARD, AuditAction.EXPIRED, f"Expired: {proposal.summary}")
             self.db.commit()
 
-    # Steps 3 and 4 of approving: re-check, do it, and record how it ended
+    # Steps 3 and 4 of approving: re-check, do it, and record how it ended. The ledger calls are awaited as
+    # before; the final database write goes to a worker thread, like the claim.
     async def _run_approved_change(self, proposal: PendingAction, owner: str) -> PendingAction:
         executor = EXECUTORS[ActionKind(proposal.kind)]
         params = json.loads(proposal.params_json)
@@ -174,13 +184,17 @@ class ActionService:
             await executor.ensure_still_possible(self.ledger, params)
             result = await executor.perform(self.ledger, params)
         except ActionNotPossibleError as exc:
-            return self._record_outcome(proposal, owner, ActionStatus.FAILED, {"reason": str(exc)}, f"Could not run: {exc}")
+            return await run_in_threadpool(
+                self._record_outcome, proposal, owner, ActionStatus.FAILED, {"reason": str(exc)}, f"Could not run: {exc}"
+            )
         except (LedgerRejectedError, LedgerUnavailableError):
             reason = "The account system could not complete it."
-            return self._record_outcome(
-                proposal, owner, ActionStatus.FAILED, {"reason": reason}, f"Could not run: {proposal.summary}"
+            return await run_in_threadpool(
+                self._record_outcome, proposal, owner, ActionStatus.FAILED, {"reason": reason}, f"Could not run: {proposal.summary}"
             )
-        return self._record_outcome(proposal, owner, ActionStatus.EXECUTED, result, f"Done: {proposal.summary}")
+        return await run_in_threadpool(
+            self._record_outcome, proposal, owner, ActionStatus.EXECUTED, result, f"Done: {proposal.summary}"
+        )
 
     # Saves how an approved proposal ended (its final status, ledger-core's answer, and the audit
     # line) in ONE transaction, then returns the fresh row
