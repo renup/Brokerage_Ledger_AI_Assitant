@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     # 512 tokens is roughly 380 English words.
     llm_max_tokens: int = 512
 
+    # Production price in US dollars per million tokens, used only to ESTIMATE what a turn would cost on a hosted model
+    # (our own model is free). Claude Haiku 5.5 list price for prompts up to 100K tokens. The cached price is an assumed
+    # tenth of the input price: confirm it on the official price list.
+    cost_input_per_million: float = 0.10
+    cost_output_per_million: float = 0.50
+    cost_cached_input_per_million: float = 0.01
+
     # The Hugging Face name of the model's tokenizer. Ollama's name ("qwen2.5:7b-instruct")
     # is not a Hugging Face repo, so we need this separately for counting tokens.
     llm_tokenizer: str = "Qwen/Qwen2.5-7B-Instruct"

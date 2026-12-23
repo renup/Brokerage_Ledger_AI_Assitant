@@ -62,6 +62,9 @@ private struct TurnRow: View {
                 Text(DurationText.shortText(milliseconds: turn.totalMilliseconds))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text(CostText.shortText(dollars: turn.estimatedCostDollars))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }

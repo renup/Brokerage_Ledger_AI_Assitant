@@ -391,7 +391,7 @@ def test_recent_turns_come_newest_first_and_only_the_callers_own(client_as):
     save_turn_for(RENU, "renus", now)
     turns = client_as(MAYA).get("/traces").json()
     assert [t["trace_id"] for t in turns] == ["new", "old"]
-    assert set(turns[0]) == {"trace_id", "session_id", "route", "outcome", "total_ms", "created_at", "question"}
+    assert set(turns[0]) == {"trace_id", "session_id", "route", "outcome", "total_ms", "created_at", "question", "estimated_cost_usd"}
 
 
 def test_the_limit_caps_how_many_turns_come_back_and_bad_limits_are_refused(client_as):
@@ -495,3 +495,23 @@ def test_a_saved_rating_is_reported_with_the_replys_trace_id(client_as):
     maya.post("/chat/s1/feedback", json={"message_id": "no-such-message", "rating": "up"})
 
     assert reported == [(done["message_id"], done["trace_id"], "down")]
+
+
+# A turn with one answer call of 1,000,000 input and 1,000,000 output tokens would cost $0.60 at Haiku 5.5 prices.
+# The list shows the turn's total; the detail also shows the cost on the step. A step that is not a model call has none.
+def test_a_turn_shows_what_it_would_cost_on_the_production_model(client_as):
+    from datetime import datetime, timezone
+    from assistant.auth import customer_hash
+    with Session(engine) as db:
+        db.add(StoredTurnTrace(trace_id="priced", session_id="s1", customer_id_hash=customer_hash(MAYA["id"]),
+                               route="account", total_ms=1000, outcome="answered", created_at=datetime.now(timezone.utc)))
+        db.flush()
+        db.add(StoredSpan(trace_id="priced", name="model:answer", started_at_ms=0, duration_ms=500,
+                          attributes_json='{"gen_ai.usage.input_tokens": 1000000, "gen_ai.usage.output_tokens": 1000000}'))
+        db.add(StoredSpan(trace_id="priced", name="tool:get_balance", started_at_ms=500, duration_ms=50, attributes_json='{}'))
+        db.commit()
+    client = client_as(MAYA)
+    assert client.get("/traces").json()[0]["estimated_cost_usd"] == 0.6
+    detail = client.get("/traces/priced").json()
+    assert detail["estimated_cost_usd"] == 0.6
+    assert [step["estimated_cost_usd"] for step in detail["steps"]] == [0.6, None]

@@ -5,6 +5,7 @@ from assistant.dependencies import get_trace_repository
 from assistant.errors import NotFoundError
 from assistant.repositories.traces import TraceRepository
 from assistant.schemas import SpanOut, TurnTraceDetailOut, TurnTraceOut
+from assistant.services.turn_cost import estimated_cost_of_turn
 
 router = APIRouter(tags=["traces"])
 
@@ -17,7 +18,8 @@ def recent_turns(
     traces: TraceRepository = Depends(get_trace_repository),
 ):
     rows = traces.list_for_customer(customer_hash(user["id"]), limit)
-    return [TurnTraceOut.from_turn(turn, question) for turn, question in rows]
+    model_steps = traces.model_steps_for_turns([turn.trace_id for turn, _ in rows])
+    return [TurnTraceOut.from_turn(turn, question, estimated_cost_of_turn(model_steps.get(turn.trace_id, []))) for turn, question in rows]
 
 
 
@@ -33,4 +35,5 @@ def one_turn(
         raise NotFoundError("Trace not found")
     turn, steps = found
     question, answer = traces.question_and_answer_for_turn(turn)
-    return TurnTraceDetailOut(**TurnTraceOut.from_turn(turn, question).model_dump(), answer=answer, steps=[SpanOut.from_span(s) for s in steps])
+    cost = estimated_cost_of_turn(steps)
+    return TurnTraceDetailOut(**TurnTraceOut.from_turn(turn, question, cost).model_dump(), answer=answer, steps=[SpanOut.from_span(s) for s in steps])
