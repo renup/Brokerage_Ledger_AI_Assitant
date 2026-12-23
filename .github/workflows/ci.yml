@@ -76,3 +76,17 @@ jobs:
 
       - name: Split exam
         run: uv run python -m evals.run_split_eval
+
+  # Proves both services still build into images. Nothing is pushed anywhere: a build that fails here would
+  # fail on a real deployment too. Runs beside the test job, so it adds no waiting time.
+  build-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ledger-core
+        run: docker build -f docker/ledger-core.Dockerfile -t ask-ledger-core .
+
+      - name: Build assistant
+        run: docker build -f docker/assistant.Dockerfile -t ask-ledger-assistant .

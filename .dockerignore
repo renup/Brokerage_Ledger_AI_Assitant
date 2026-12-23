@@ -1,0 +1,20 @@
+# Never baked into an image: secrets, local data, caches, and everything a service does not run
+.env
+.env.*
+!.env.example
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+*.db
+.vscode
+.pytest_cache
+iOS
+notebooks
+docs
+observability
+tests
+evals
+main.py
