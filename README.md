@@ -484,6 +484,17 @@ uv run uvicorn assistant.main:app --port 8001 --reload
 uv run python web/app.py            # chat page at http://localhost:7860
 ```
 
+### Container images
+
+Each service has a Dockerfile. Build from the repo root:
+
+```bash
+docker build -f docker/ledger-core.Dockerfile -t ask-ledger-core .
+docker build -f docker/assistant.Dockerfile -t ask-ledger-assistant .
+```
+
+The images hold only code and the locked dependencies, run as a normal user, and contain no secrets: `.env` is excluded by `.dockerignore`, and settings (database URLs, the JWT secret, the model address) are passed as environment variables when the container runs. Each answers `/health` on its port (8000 and 8001). The database is not in the image: point `DATABASE_URL` and `ASSISTANT_DATABASE_URL` at a Postgres with pgvector, and run the migrations against it (`alembic upgrade head`) before the first start. The images are about 840 MB each because both carry every dependency, including the chat page's and the tokenizer's; splitting them is a later size optimisation. CI builds both on every pull request and pushes nothing.
+
 ### Keeping the models loaded (Ollama)
 
 Ollama unloads an idle model after 5 minutes, and loading the chat model takes about 8 seconds, longer than the 2-second limit each tool gets. Two settings keep the first question after a quiet spell from failing:
